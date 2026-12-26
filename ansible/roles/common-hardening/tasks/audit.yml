@@ -1,0 +1,37 @@
+---
+- name: Creer les repertoires surveilles par auditd (non encore crees par K3s et Docker)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - /etc/rancher
+    - /etc/docker
+
+- name: Deposer les regles d'audit
+  ansible.builtin.template:
+    src: 99-devsecops-audit.rules.j2
+    dest: /etc/audit/rules.d/99-devsecops.rules
+    owner: root
+    group: root
+    mode: "0640"
+  notify: Load audit rules
+
+- name: Activer auditd
+  ansible.builtin.service:
+    name: auditd
+    state: started
+    enabled: true
+
+- name: Durcir sudo (pty obligatoire, journal dedie)
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/10-hardening
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+    content: |
+      Defaults use_pty
+      Defaults logfile="/var/log/sudo.log"

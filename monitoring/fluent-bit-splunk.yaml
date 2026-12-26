@@ -1,0 +1,131 @@
+# Fluent Bit : collecte des logs Kubernetes, ModSecurity (WAF) et systeme, envoi vers Splunk HEC.
+# Le jeton HEC est lu depuis le Secret "splunk-hec" (cree par Ansible).
+kind: DaemonSet
+
+env:
+  - name: SPLUNK_HEC_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: splunk-hec
+        key: token
+  - name: NODE_NAME
+    valueFrom:
+      fieldRef:
+        fieldPath: spec.nodeName
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 192Mi
+
+serviceMonitor:
+  enabled: true
+  additionalLabels:
+    release: kube-prometheus-stack
+
+config:
+  service: |
+    [SERVICE]
+        Daemon        Off
+        Flush         5
+        Log_Level     info
+        Parsers_File  /fluent-bit/etc/parsers.conf
+        Parsers_File  /fluent-bit/etc/conf/custom_parsers.conf
+        HTTP_Server   On
+        HTTP_Listen   0.0.0.0
+        HTTP_Port     2020
+        Health_Check  On
+
+  inputs: |
+    [INPUT]
+        Name              tail
+        Tag               kube.*
+        Path              /var/log/containers/*.log
+        multiline.parser  docker, cri
+        DB                /var/log/flb_kube.db
+        Mem_Buf_Limit     20MB
+        Skip_Long_Lines   On
+        Refresh_Interval  10
+
+    [INPUT]
+        Name              tail
+        Tag               host.auth
+        Path              /var/log/auth.log
+        DB                /var/log/flb_auth.db
+        Mem_Buf_Limit     5MB
+        Skip_Long_Lines   On
+
+    [INPUT]
+        Name              tail
+        Tag               host.audit
+        Path              /var/log/audit/audit.log
+        DB                /var/log/flb_audit.db
+        Mem_Buf_Limit     5MB
+        Skip_Long_Lines   On
+
+  filters: |
+    [FILTER]
+        Name                kubernetes
+        Match               kube.*
+        Kube_URL            https://kubernetes.default.svc:443
+        Kube_CA_File        /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+        Kube_Token_File     /var/run/secrets/kubernetes.io/serviceaccount/token
+        Kube_Tag_Prefix     kube.var.log.containers.
+        Merge_Log           Off
+        Keep_Log            On
+        K8S-Logging.Parser  Off
+        K8S-Logging.Exclude On
+        Labels              On
+        Annotations         Off
+
+    # Les lignes d'audit ModSecurity (JSON commencant par {"transaction") sont reetiquetees waf.modsec
+    [FILTER]
+        Name                rewrite_tag
+        Match               kube.*
+        Rule                $log ^\{.transaction waf.modsec false
+        Emitter_Name        re_emitted_waf
+
+  outputs: |
+    [OUTPUT]
+        Name              splunk
+        Match             kube.*
+        Host              splunk.splunk.svc.cluster.local
+        Port              8088
+        Splunk_Token      ${SPLUNK_HEC_TOKEN}
+        Splunk_Send_Raw   Off
+        TLS               On
+        TLS.Verify        Off
+        event_index       k8s_logs
+        event_sourcetype  kube:container
+        event_source      fluent-bit
+        event_host        ${NODE_NAME}
+
+    [OUTPUT]
+        Name              splunk
+        Match             waf.*
+        Host              splunk.splunk.svc.cluster.local
+        Port              8088
+        Splunk_Token      ${SPLUNK_HEC_TOKEN}
+        Splunk_Send_Raw   Off
+        TLS               On
+        TLS.Verify        Off
+        event_index       waf_logs
+        event_sourcetype  modsecurity:audit
+        event_source      ingress-nginx
+        event_host        ${NODE_NAME}
+
+    [OUTPUT]
+        Name              splunk
+        Match             host.*
+        Host              splunk.splunk.svc.cluster.local
+        Port              8088
+        Splunk_Token      ${SPLUNK_HEC_TOKEN}
+        Splunk_Send_Raw   Off
+        TLS               On
+        TLS.Verify        Off
+        event_index       host_audit
+        event_sourcetype  linux:system
+        event_source      node
+        event_host        ${NODE_NAME}

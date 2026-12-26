@@ -1,0 +1,105 @@
+---
+- name: Determiner la derniere version du runner
+  ansible.builtin.uri:
+    url: https://api.github.com/repos/actions/runner/releases/latest
+    headers:
+      Accept: application/vnd.github+json
+    return_content: true
+  register: runner_latest
+  when: github_runner_version | length == 0
+
+- name: Fixer la version du runner
+  ansible.builtin.set_fact:
+    runner_version_effective: >-
+      {{ (github_runner_version if github_runner_version | length > 0
+          else runner_latest.json.tag_name) | regex_replace('^v', '') }}
+
+- name: Creer le repertoire du runner
+  ansible.builtin.file:
+    path: "{{ github_runner_dir }}"
+    state: directory
+    owner: "{{ github_runner_user }}"
+    group: "{{ github_runner_user }}"
+    mode: "0750"
+
+- name: Telecharger et extraire le runner
+  ansible.builtin.unarchive:
+    src: "https://github.com/actions/runner/releases/download/v{{ runner_version_effective }}/actions-runner-linux-{{ github_runner_arch }}-{{ runner_version_effective }}.tar.gz"
+    dest: "{{ github_runner_dir }}"
+    remote_src: true
+    owner: "{{ github_runner_user }}"
+    group: "{{ github_runner_user }}"
+    creates: "{{ github_runner_dir }}/config.sh"
+
+- name: Installer les dependances systeme du runner
+  ansible.builtin.command: "{{ github_runner_dir }}/bin/installdependencies.sh"
+  args:
+    creates: "{{ github_runner_dir }}/.dependencies_installed"
+  register: runner_deps
+
+- name: Marquer les dependances comme installees
+  ansible.builtin.file:
+    path: "{{ github_runner_dir }}/.dependencies_installed"
+    state: touch
+    owner: "{{ github_runner_user }}"
+    group: "{{ github_runner_user }}"
+    mode: "0644"
+  when: runner_deps is changed
+
+- name: Variables d'environnement du runner (KUBECONFIG pour kubectl)
+  ansible.builtin.copy:
+    dest: "{{ github_runner_dir }}/.env"
+    owner: "{{ github_runner_user }}"
+    group: "{{ github_runner_user }}"
+    mode: "0640"
+    content: |
+      KUBECONFIG=/home/{{ github_runner_user }}/.kube/config
+      LANG=C.UTF-8
+
+- name: Verifier si le runner est deja enregistre
+  ansible.builtin.stat:
+    path: "{{ github_runner_dir }}/.runner"
+  register: runner_cfg
+
+- name: Obtenir un jeton d'enregistrement (valable 1 heure)
+  ansible.builtin.uri:
+    url: "https://api.github.com/repos/{{ github_owner }}/{{ github_repo }}/actions/runners/registration-token"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ vault_github_pat }}"
+      Accept: application/vnd.github+json
+    status_code: 201
+    return_content: true
+  register: runner_reg
+  when: not runner_cfg.stat.exists
+  no_log: true
+
+- name: Enregistrer le runner aupres du depot
+  ansible.builtin.command: >-
+    ./config.sh --unattended
+    --url https://github.com/{{ github_owner }}/{{ github_repo }}
+    --token {{ (runner_reg.json | default({})).token | default('') }}
+    --name {{ github_runner_name }}
+    --labels {{ github_runner_labels }}
+    --work _work
+    --replace
+  args:
+    chdir: "{{ github_runner_dir }}"
+    creates: "{{ github_runner_dir }}/.runner"
+  when: not runner_cfg.stat.exists
+  become_user: "{{ github_runner_user }}"
+  no_log: true
+
+- name: Installer le service systemd du runner
+  ansible.builtin.command: "./svc.sh install {{ github_runner_user }}"
+  args:
+    chdir: "{{ github_runner_dir }}"
+    creates: "/etc/systemd/system/actions.runner.*.service"
+
+- name: Demarrer le service du runner
+  ansible.builtin.command: ./svc.sh start
+  args:
+    chdir: "{{ github_runner_dir }}"
+  register: runner_start
+  changed_when: "'Started' in runner_start.stdout"
+  failed_when: false

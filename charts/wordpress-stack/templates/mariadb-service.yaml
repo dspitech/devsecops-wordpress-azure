@@ -1,0 +1,22 @@
+# Service headless : identite stable pour le StatefulSet et resolution DNS directe vers le pod
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "wordpress-stack.mariadbName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "wordpress-stack.labels" . | nindent 4 }}
+    {{- include "wordpress-stack.dbSelector" . | nindent 4 }}
+spec:
+  clusterIP: None
+  selector:
+    {{- include "wordpress-stack.dbSelector" . | nindent 4 }}
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: mysql
+    {{- if .Values.mariadb.exporter.enabled }}
+    - name: metrics
+      port: 9104
+      targetPort: metrics
+    {{- end }}

@@ -1,0 +1,42 @@
+---
+- name: Attendre que les CRD Argo CD soient disponibles
+  kubernetes.core.k8s_info:
+    api_version: apiextensions.k8s.io/v1
+    kind: CustomResourceDefinition
+    name: applications.argoproj.io
+  register: argocd_crd
+  retries: 20
+  delay: 10
+  until: argocd_crd.resources | length > 0
+
+- name: Declarer le depot prive dans Argo CD
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: repo-devsecops-wordpress
+        namespace: argocd
+        labels:
+          argocd.argoproj.io/secret-type: repository
+      type: Opaque
+      data:
+        type: "{{ 'git' | b64encode }}"
+        url: "{{ github_repo_url | b64encode }}"
+        username: "{{ github_owner | b64encode }}"
+        password: "{{ vault_github_pat | b64encode }}"
+  when: github_repo_private | bool
+  no_log: true
+
+- name: Appliquer l'AppProject et l'Application Argo CD (gitops/argocd-application.yaml)
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ item }}"
+  # CHANGE_ME est remplace par le depot declare dans group_vars/all/main.yml
+  loop: >-
+    {{ lookup('ansible.builtin.file', playbook_dir ~ '/../gitops/argocd-application.yaml')
+       | replace('CHANGE_ME/devsecops-wordpress', github_owner ~ '/' ~ github_repo)
+       | from_yaml_all | select | list }}
+  loop_control:
+    label: "{{ item.kind }}/{{ item.metadata.name }}"

@@ -1,0 +1,12 @@
+---
+- name: Docker
+  ansible.builtin.import_tasks: docker.yml
+  tags: [docker]
+
+- name: K3s
+  ansible.builtin.import_tasks: k3s.yml
+  tags: [k3s]
+
+- name: Helm et dependances Python pour kubernetes.core
+  ansible.builtin.import_tasks: helm.yml
+  tags: [helm]

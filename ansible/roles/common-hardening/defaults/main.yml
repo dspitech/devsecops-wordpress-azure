@@ -1,0 +1,25 @@
+---
+hardening_packages:
+  - acl
+  - apt-listchanges
+  - auditd
+  - audispd-plugins
+  - ca-certificates
+  - chrony
+  - curl
+  - fail2ban
+  - git
+  - gnupg
+  - jq
+  - needrestart
+  - ufw
+  - unattended-upgrades
+  - unzip
+
+hardening_ssh_allow_users: ["{{ admin_user | default('labadmin') }}"]
+hardening_auto_reboot: false
+hardening_reboot_if_required: true
+hardening_public_tcp_ports: [80, 443]
+hardening_pod_cidr: "{{ k3s_cluster_cidr | default('10.42.0.0/16') }}"
+hardening_service_cidr: "{{ k3s_service_cidr | default('10.43.0.0/16') }}"
+hardening_ssh_banner: "Acces reserve aux utilisateurs autorises. Toute activite est journalisee."

@@ -1,0 +1,6 @@
+# Copier en terraform.tfvars puis adapter
+my_ip = "82.12.34.56"   # IP publique de VOTRE poste (pas celle de Cloud Shell)
+
+# vm_size           = "Standard_D4s_v3"   # 16 Go, moins cher (SonarQube + Splunk seront justes)
+# web_allowed_cidrs = ["0.0.0.0/0"]       # exposer le site WordPress publiquement
+# enable_auto_shutdown = true             # arret quotidien a 21h (economie ; arrete aussi K3s et le runner)

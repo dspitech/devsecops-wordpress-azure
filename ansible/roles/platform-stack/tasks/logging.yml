@@ -1,0 +1,24 @@
+---
+- name: Secret contenant le jeton HEC pour Fluent Bit
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: splunk-hec
+        namespace: logging
+      type: Opaque
+      data:
+        token: "{{ sec_splunk_hec_token | b64encode }}"
+  no_log: true
+
+- name: Deployer Fluent Bit (valeurs de monitoring/fluent-bit-splunk.yaml)
+  kubernetes.core.helm:
+    name: fluent-bit
+    chart_ref: fluent/fluent-bit
+    chart_version: "{{ fluent_bit_chart_version | default(omit, true) }}"
+    release_namespace: logging
+    wait: true
+    timeout: 5m
+    values: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../monitoring/fluent-bit-splunk.yaml') | from_yaml }}"

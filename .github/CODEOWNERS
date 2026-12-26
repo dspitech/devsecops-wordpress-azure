@@ -1,0 +1,5 @@
+# Remplacer par votre compte ou equipe GitHub
+*                    @CHANGE_ME
+/terraform/          @CHANGE_ME
+/ansible/            @CHANGE_ME
+/.github/workflows/  @CHANGE_ME

@@ -1,0 +1,60 @@
+---
+- name: Politique par defaut UFW, entrant refuse
+  community.general.ufw:
+    default: deny
+    direction: incoming
+
+- name: Politique par defaut UFW, sortant autorise
+  community.general.ufw:
+    default: allow
+    direction: outgoing
+
+- name: SSH avec limitation de debit (declare AVANT l'activation pour eviter tout blocage)
+  community.general.ufw:
+    rule: limit
+    port: "22"
+    proto: tcp
+    comment: "SSH admin (limite de debit)"
+
+- name: Ports publics web
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+    comment: "Web public"
+  loop: "{{ hardening_public_tcp_ports }}"
+
+- name: Autoriser le reseau des pods K3s (requis par K3s derriere UFW)
+  community.general.ufw:
+    rule: allow
+    src: "{{ hardening_pod_cidr }}"
+    comment: "K3s pods"
+
+- name: Autoriser le reseau des services K3s
+  community.general.ufw:
+    rule: allow
+    src: "{{ hardening_service_cidr }}"
+    comment: "K3s services"
+
+- name: Journalisation UFW
+  community.general.ufw:
+    logging: "low"
+
+- name: Activer UFW
+  community.general.ufw:
+    state: enabled
+
+- name: Configurer fail2ban (jail SSH)
+  ansible.builtin.template:
+    src: jail.local.j2
+    dest: /etc/fail2ban/jail.local
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart fail2ban
+
+- name: Activer fail2ban
+  ansible.builtin.service:
+    name: fail2ban
+    state: started
+    enabled: true

@@ -1,0 +1,77 @@
+# Gere par Ansible. Base de donnees de SonarQube.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: sonarqube-jdbc
+  namespace: sonarqube
+type: Opaque
+stringData:
+  jdbc-password: "{{ sec_sonar_db }}"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sonarqube-postgresql
+  namespace: sonarqube
+spec:
+  selector:
+    app.kubernetes.io/name: sonarqube-postgresql
+  ports:
+    - port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: sonarqube-postgresql
+  namespace: sonarqube
+spec:
+  serviceName: sonarqube-postgresql
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sonarqube-postgresql
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sonarqube-postgresql
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgresql
+          image: postgres:17-alpine
+          env:
+            - { name: POSTGRES_USER, value: sonarUser }
+            - { name: POSTGRES_DB, value: sonarDB }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: sonarqube-jdbc, key: jdbc-password }
+          ports:
+            - containerPort: 5432
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "sonarUser", "-d", "sonarDB"]
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi

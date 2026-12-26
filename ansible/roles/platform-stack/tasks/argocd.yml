@@ -1,0 +1,10 @@
+---
+- name: Deployer Argo CD
+  kubernetes.core.helm:
+    name: argocd
+    chart_ref: argo/argo-cd
+    chart_version: "{{ argocd_chart_version | default(omit, true) }}"
+    release_namespace: argocd
+    wait: true
+    timeout: 10m
+    values: "{{ lookup('ansible.builtin.template', 'argocd-values.yaml.j2') | from_yaml }}"

@@ -1,0 +1,55 @@
+# Applique par Ansible (role platform-stack, tache gitops).
+# A MODIFIER UNE FOIS : remplacer CHANGE_ME par votre compte ou organisation GitHub.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: devsecops
+  namespace: argocd
+spec:
+  description: Projet DevSecOps WordPress (perimetre restreint)
+  sourceRepos:
+    - https://github.com/CHANGE_ME/devsecops-wordpress.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: wordpress
+  # Aucune ressource de portee cluster n'est autorisee pour cette application
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
+  orphanedResources:
+    warn: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: wordpress
+  namespace: argocd
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: devsecops
+  source:
+    repoURL: https://github.com/CHANGE_ME/devsecops-wordpress.git
+    targetRevision: main
+    path: charts/wordpress-stack
+    helm:
+      releaseName: wordpress
+      valueFiles:
+        - values.yaml
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: wordpress
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+      - PrunePropagationPolicy=foreground
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m

@@ -1,0 +1,6 @@
+# Normalement genere automatiquement par Terraform (terraform apply) dans ansible/inventory.ini
+[devsecops]
+devsecops-vm ansible_host=203.0.113.10 ansible_user=labadmin ansible_ssh_private_key_file=/chemin/vers/terraform/devsecops_rsa
+
+[devsecops:vars]
+ansible_python_interpreter=/usr/bin/python3

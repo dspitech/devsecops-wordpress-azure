@@ -1,0 +1,7 @@
+.git
+.gitignore
+*.md
+Dockerfile
+.dockerignore
+**/.DS_Store
+**/node_modules

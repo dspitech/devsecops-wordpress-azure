@@ -1,0 +1,6 @@
+---
+- name: Utilisateur et acces au cluster
+  ansible.builtin.import_tasks: user-and-rbac.yml
+
+- name: Installation et enregistrement du runner
+  ansible.builtin.import_tasks: runner.yml

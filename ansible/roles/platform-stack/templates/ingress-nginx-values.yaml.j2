@@ -1,0 +1,45 @@
+# Gere par Ansible. WAF : ModSecurity + OWASP Core Rule Set au niveau du controleur.
+controller:
+  replicaCount: 1
+  ingressClassResource:
+    name: nginx
+    default: true
+  watchIngressWithoutClass: false
+  allowSnippetAnnotations: false
+  config:
+    enable-modsecurity: "true"
+    enable-owasp-modsecurity-crs: "true"
+    server-tokens: "false"
+    ssl-protocols: "TLSv1.2 TLSv1.3"
+    proxy-body-size: "16m"
+    log-format-escape-json: "true"
+    log-format-upstream: '{"time":"$time_iso8601","remote_addr":"$remote_addr","request_id":"$req_id","method":"$request_method","host":"$host","uri":"$request_uri","status":$status,"bytes_sent":$body_bytes_sent,"request_time":$request_time,"upstream":"$proxy_upstream_name","user_agent":"$http_user_agent"}'
+    modsecurity-snippet: |
+      SecRuleEngine {{ waf_rule_engine }}
+      SecRequestBodyAccess On
+      SecAuditEngine RelevantOnly
+      SecAuditLogRelevantStatus "^(?:5|4(?!04))"
+      SecAuditLogParts ABIJDEFHZ
+      SecAuditLogType Serial
+      SecAuditLogFormat JSON
+      SecAuditLog /dev/stdout
+{% if waf_scan_bypass_enabled | bool %}
+      # Pipeline DAST : un en-tete secret fait passer la requete en DetectionOnly
+      # (les alertes restent journalisees et envoyees dans Splunk, mais ne bloquent pas le scan).
+      SecRule REQUEST_HEADERS:X-DevSecOps-Scan "@streq {{ sec_scan_bypass_token }}" "id:1000001,phase:1,pass,nolog,ctl:ruleEngine=DetectionOnly"
+{% endif %}
+  service:
+    type: LoadBalancer
+    externalTrafficPolicy: Local
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      additionalLabels:
+        release: kube-prometheus-stack
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 768Mi

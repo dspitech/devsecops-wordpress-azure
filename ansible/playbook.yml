@@ -1,0 +1,46 @@
+---
+- name: Plateforme DevSecOps WordPress (durcissement, K3s, plateforme, runner)
+  hosts: devsecops
+  become: true
+  gather_facts: true
+
+  # Sans ces variables, helm vise http://localhost:8080 (cluster injoignable).
+  environment:
+    KUBECONFIG: "{{ kubeconfig_path }}"
+    K8S_AUTH_KUBECONFIG: "{{ kubeconfig_path }}"
+
+  module_defaults:
+    group/kubernetes.core.k8s:
+      kubeconfig: "{{ kubeconfig_path }}"
+
+  pre_tasks:
+    - name: Verifier le systeme d'exploitation (Ubuntu 24.04 LTS requis)
+      ansible.builtin.assert:
+        that:
+          - ansible_facts['distribution'] == 'Ubuntu'
+          - ansible_facts['distribution_version'] is version('24.04', '>=')
+        fail_msg: "Ce playbook cible Ubuntu Server 24.04 LTS ou plus recent."
+        quiet: true
+      tags: [always]
+
+    - name: Verifier que le depot GitHub est renseigne
+      ansible.builtin.assert:
+        that:
+          - github_owner != 'CHANGE_ME'
+          - vault_github_pat is defined
+        fail_msg: >-
+          Renseigner github_owner et github_repo dans group_vars/all/main.yml
+          et creer group_vars/all/vault.yml (voir vault.yml.example).
+        quiet: true
+      tags: [platform, runner]
+
+  roles:
+    - role: common-hardening
+      tags: [hardening]
+    - role: docker-k3s
+      tags: [k3s]
+    - role: platform-stack
+      tags: [platform]
+    - role: github-runner
+      tags: [runner]
+      when: github_runner_enabled | bool

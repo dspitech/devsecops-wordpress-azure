@@ -1,0 +1,17 @@
+---
+extends: default
+ignore: |
+  charts/wordpress-stack/templates/
+  .github/workflows/
+rules:
+  line-length:
+    max: 200
+    level: warning
+  truthy:
+    allowed-values: ["true", "false", "on"]
+  comments:
+    min-spaces-from-content: 1
+  document-start: disable
+  indentation:
+    spaces: 2
+    indent-sequences: consistent

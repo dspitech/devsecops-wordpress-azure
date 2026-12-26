@@ -1,0 +1,20 @@
+---
+- name: Paquets, mises a jour et temps
+  ansible.builtin.import_tasks: packages.yml
+  tags: [hardening, packages]
+
+- name: Parametres noyau, modules et swap
+  ansible.builtin.import_tasks: kernel.yml
+  tags: [hardening, kernel]
+
+- name: Durcissement SSH
+  ansible.builtin.import_tasks: ssh.yml
+  tags: [hardening, ssh]
+
+- name: Pare-feu UFW et fail2ban
+  ansible.builtin.import_tasks: firewall.yml
+  tags: [hardening, firewall]
+
+- name: Audit systeme (auditd) et sudo
+  ansible.builtin.import_tasks: audit.yml
+  tags: [hardening, audit]

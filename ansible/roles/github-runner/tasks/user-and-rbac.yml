@@ -1,0 +1,140 @@
+---
+- name: Creer l'utilisateur systeme du runner
+  ansible.builtin.user:
+    name: "{{ github_runner_user }}"
+    comment: "GitHub Actions self-hosted runner"
+    shell: /bin/bash
+    create_home: true
+    groups: docker      # NOTE : equivalent a root sur l'hote (voir README, section Securite)
+    append: true
+
+- name: Creer le namespace du compte de service CI
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ ci_namespace }}"
+        labels:
+          pod-security.kubernetes.io/enforce: restricted
+
+- name: Compte de service et jeton du runner
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ item }}"
+  loop:
+    - apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: ci-runner
+        namespace: "{{ ci_namespace }}"
+    - apiVersion: v1
+      kind: Secret
+      metadata:
+        name: ci-runner-token
+        namespace: "{{ ci_namespace }}"
+        annotations:
+          kubernetes.io/service-account.name: ci-runner
+      type: kubernetes.io/service-account-token
+  loop_control:
+    label: "{{ item.kind }}/{{ item.metadata.name }}"
+
+# Droits minimaux : le pipeline ne peut ni lire de secrets, ni modifier d'autres ressources.
+- name: Roles et RoleBindings du runner
+  kubernetes.core.k8s:
+    state: present
+    definition: "{{ item }}"
+  loop:
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: ci-runner-argocd
+        namespace: argocd
+      rules:
+        - apiGroups: ["argoproj.io"]
+          resources: ["applications"]
+          resourceNames: ["wordpress"]
+          verbs: ["get", "list", "watch", "patch"]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: ci-runner-argocd
+        namespace: argocd
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-runner-argocd }
+      subjects:
+        - { kind: ServiceAccount, name: ci-runner, namespace: "{{ ci_namespace }}" }
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: ci-runner-wordpress
+        namespace: "{{ wp_namespace }}"
+      rules:
+        - apiGroups: ["apps"]
+          resources: ["deployments", "replicasets"]
+          verbs: ["get", "list", "watch"]
+        - apiGroups: [""]
+          resources: ["pods"]
+          verbs: ["get", "list", "watch"]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: ci-runner-wordpress
+        namespace: "{{ wp_namespace }}"
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-runner-wordpress }
+      subjects:
+        - { kind: ServiceAccount, name: ci-runner, namespace: "{{ ci_namespace }}" }
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: Role
+      metadata:
+        name: ci-runner-sonarqube
+        namespace: sonarqube
+      rules:
+        - apiGroups: [""]
+          resources: ["services", "pods"]
+          verbs: ["get", "list"]
+        - apiGroups: [""]
+          resources: ["pods/portforward"]
+          verbs: ["create"]
+    - apiVersion: rbac.authorization.k8s.io/v1
+      kind: RoleBinding
+      metadata:
+        name: ci-runner-sonarqube
+        namespace: sonarqube
+      roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: ci-runner-sonarqube }
+      subjects:
+        - { kind: ServiceAccount, name: ci-runner, namespace: "{{ ci_namespace }}" }
+  loop_control:
+    label: "{{ item.kind }}/{{ item.metadata.name }}"
+
+- name: Lire le jeton du compte de service
+  kubernetes.core.k8s_info:
+    api_version: v1
+    kind: Secret
+    name: ci-runner-token
+    namespace: "{{ ci_namespace }}"
+  register: ci_token_secret
+  retries: 12
+  delay: 5
+  until: ci_token_secret.resources | length > 0 and (ci_token_secret.resources[0].data.token | default('')) | length > 0
+  no_log: true
+
+- name: Creer ~/.kube du runner
+  ansible.builtin.file:
+    path: "/home/{{ github_runner_user }}/.kube"
+    state: directory
+    owner: "{{ github_runner_user }}"
+    group: "{{ github_runner_user }}"
+    mode: "0700"
+
+- name: Deposer le kubeconfig restreint du runner
+  ansible.builtin.template:
+    src: runner-kubeconfig.yaml.j2
+    dest: "/home/{{ github_runner_user }}/.kube/config"
+    owner: "{{ github_runner_user }}"
+    group: "{{ github_runner_user }}"
+    mode: "0600"
+  vars:
+    ci_token: "{{ ci_token_secret.resources[0].data.token | b64decode }}"
+    ci_ca: "{{ ci_token_secret.resources[0].data['ca.crt'] }}"
+  no_log: true

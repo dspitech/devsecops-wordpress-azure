@@ -1,0 +1,53 @@
+/*
+Theme Name: DevSecOps Theme
+Description: Theme minimal pour la plateforme DevSecOps WordPress (code analyse par SonarQube).
+Version: 1.0.0
+Requires at least: 6.0
+Requires PHP: 8.1
+License: GPL-2.0-or-later
+Text Domain: devsecops-theme
+*/
+
+:root {
+    --ds-bg: #f6f7f9;
+    --ds-fg: #1d2430;
+    --ds-accent: #0b5ed7;
+}
+
+body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--ds-bg);
+    color: var(--ds-fg);
+    line-height: 1.6;
+}
+
+.site-header,
+.site-footer {
+    padding: 1.25rem 2rem;
+    background: var(--ds-fg);
+    color: #fff;
+}
+
+.site-header a,
+.site-footer a {
+    color: #fff;
+    text-decoration: none;
+}
+
+.site-main {
+    max-width: 52rem;
+    margin: 2rem auto;
+    padding: 0 1rem;
+}
+
+.entry {
+    background: #fff;
+    border-radius: 0.5rem;
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
+}
+
+.entry a {
+    color: var(--ds-accent);
+}

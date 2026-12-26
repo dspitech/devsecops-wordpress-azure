@@ -1,0 +1,19 @@
+---
+- name: Deployer PostgreSQL pour SonarQube (le chart ne l'embarque plus)
+  kubernetes.core.k8s:
+    state: present
+    template: sonarqube-postgres.yaml.j2
+    wait: true
+    wait_timeout: 300
+  no_log: true
+
+- name: Deployer SonarQube Community Build
+  kubernetes.core.helm:
+    name: sonarqube
+    chart_ref: sonarqube/sonarqube
+    chart_version: "{{ sonarqube_chart_version | default(omit, true) }}"
+    release_namespace: sonarqube
+    wait: true
+    timeout: 20m
+    values: "{{ lookup('ansible.builtin.template', 'sonarqube-values.yaml.j2') | from_yaml }}"
+  no_log: true

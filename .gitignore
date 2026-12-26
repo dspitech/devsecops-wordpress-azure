@@ -1,0 +1,25 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform/terraform.tfvars
+terraform/tfplan
+crash.log
+
+# Cles SSH generees
+terraform/devsecops_rsa
+terraform/devsecops_rsa.pub
+
+# Ansible : inventaire genere, secrets generes, vault
+ansible/inventory.ini
+ansible/.secrets/
+ansible/group_vars/all/vault.yml
+*.retry
+.vault_pass
+
+# Divers
+.DS_Store
+*.log
+__pycache__/
+*.sarif
+rendered.yaml

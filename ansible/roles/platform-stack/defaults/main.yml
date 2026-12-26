@@ -1,0 +1,27 @@
+---
+platform_namespaces:
+  - { name: monitoring, psa: privileged }      # node-exporter exige hostPath et hostNetwork
+  - { name: logging, psa: privileged }         # Fluent Bit lit /var/log de l'hote
+  - { name: ingress-nginx, psa: baseline }
+  - { name: argocd, psa: baseline }
+  - { name: sonarqube, psa: baseline }
+  - { name: splunk, psa: baseline }
+  - { name: "{{ wp_namespace | default('wordpress') }}", psa: restricted }
+
+helm_repositories:
+  - { name: ingress-nginx, url: "https://kubernetes.github.io/ingress-nginx" }
+  - { name: argo, url: "https://argoproj.github.io/argo-helm" }
+  - { name: prometheus-community, url: "https://prometheus-community.github.io/helm-charts" }
+  - { name: sonarqube, url: "https://SonarSource.github.io/helm-chart-sonarqube" }
+  - { name: fluent, url: "https://fluent.github.io/helm-charts" }
+
+# Valeurs par defaut, surchargees par group_vars/all/main.yml
+ingress_nginx_chart_version: ""
+argocd_chart_version: ""
+kube_prometheus_stack_chart_version: ""
+sonarqube_chart_version: ""
+fluent_bit_chart_version: ""
+splunk_image: splunk/splunk:9.4.3
+waf_rule_engine: "On"
+waf_scan_bypass_enabled: true
+github_repo_private: true

@@ -1,0 +1,16 @@
+---
+- name: Deployer Splunk Enterprise (StatefulSet, HEC, index et alertes de detection)
+  block:
+    - name: Appliquer les ressources Splunk et attendre que le pod soit pret
+      kubernetes.core.k8s:
+        state: present
+        template: splunk.yaml.j2
+        wait: true
+        wait_timeout: 1200  # le premier demarrage de Splunk peut depasser 10 minutes
+      no_log: true
+  rescue:
+    - name: Expliquer comment diagnostiquer (la sortie ci-dessus est masquee)
+      ansible.builtin.fail:
+        msg: >-
+          Splunk n'est pas pret. Sur la VM : kubectl describe pod -n splunk splunk-0 ;
+          kubectl logs -n splunk splunk-0 -c splunk --tail=80

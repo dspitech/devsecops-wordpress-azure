@@ -1,0 +1,33 @@
+---
+- name: Deposer la banniere de connexion
+  ansible.builtin.copy:
+    dest: /etc/issue.net
+    owner: root
+    group: root
+    mode: "0644"
+    content: "{{ hardening_ssh_banner }}\n"
+
+- name: Appliquer le durcissement SSH (avec retour arriere si la configuration est invalide)
+  block:
+    - name: Deposer le fichier de durcissement SSH
+      ansible.builtin.template:
+        src: sshd-hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/10-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+      notify: Restart ssh
+
+    - name: Valider la configuration complete de sshd
+      ansible.builtin.command: sshd -t
+      changed_when: false
+  rescue:
+    - name: Retirer le fichier invalide
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/10-hardening.conf
+        state: absent
+
+    - name: Interrompre le playbook
+      ansible.builtin.fail:
+        msg: "Configuration sshd invalide, le fichier de durcissement a ete retire."

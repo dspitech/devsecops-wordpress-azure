@@ -1,0 +1,26 @@
+# Gere par Ansible. vm.max_map_count est deja regle sur l'hote (role common-hardening).
+community:
+  enabled: true
+monitoringPasscode: "{{ sec_sonar_monitoring }}"
+setAdminPassword:
+  newPassword: "{{ sec_sonar_admin }}_Aa1"  # suffixe exige par la politique de mot de passe
+  currentPassword: admin
+initSysctl:
+  enabled: false
+initFs:
+  enabled: false
+persistence:
+  enabled: true
+  size: 5Gi
+resources:
+  requests:
+    cpu: 400m
+    memory: 2Gi
+  limits:
+    memory: 4Gi
+jdbcOverwrite:
+  enabled: true
+  jdbcUrl: "jdbc:postgresql://sonarqube-postgresql:5432/sonarDB"
+  jdbcUsername: sonarUser
+  jdbcSecretName: sonarqube-jdbc
+  jdbcSecretPasswordKey: jdbc-password

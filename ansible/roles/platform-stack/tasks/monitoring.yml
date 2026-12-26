@@ -1,0 +1,15 @@
+---
+- name: Deployer kube-prometheus-stack (valeurs de monitoring/prometheus-values.yaml)
+  kubernetes.core.helm:
+    name: kube-prometheus-stack
+    chart_ref: prometheus-community/kube-prometheus-stack
+    chart_version: "{{ kube_prometheus_stack_chart_version | default(omit, true) }}"
+    release_namespace: monitoring
+    update_repo_cache: true
+    wait: true
+    timeout: 15m
+    values: >-
+      {{ lookup('ansible.builtin.file', playbook_dir ~ '/../monitoring/prometheus-values.yaml')
+         | from_yaml
+         | combine({'grafana': {'adminPassword': sec_grafana_admin}}, recursive=True) }}
+  no_log: true

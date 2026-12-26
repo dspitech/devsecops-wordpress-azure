@@ -1,0 +1,46 @@
+---
+- name: Charger les modules noyau requis par Kubernetes
+  community.general.modprobe:
+    name: "{{ item }}"
+    state: present
+    persistent: present
+  loop:
+    - overlay
+    - br_netfilter
+
+- name: Appliquer les parametres sysctl (Kubernetes, SonarQube, durcissement)
+  ansible.builtin.template:
+    src: 90-devsecops-sysctl.conf.j2
+    dest: /etc/sysctl.d/90-devsecops.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload sysctl
+
+- name: Appliquer sysctl immediatement (K3s protect-kernel-defaults en depend)
+  ansible.builtin.meta: flush_handlers
+
+- name: Interdire le chargement de systemes de fichiers rares
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/devsecops-blacklist-fs.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      install cramfs /bin/true
+      install freevxfs /bin/true
+      install hfs /bin/true
+      install hfsplus /bin/true
+      install jffs2 /bin/true
+      install udf /bin/true
+
+- name: Desactiver le swap immediatement
+  ansible.builtin.command: swapoff -a
+  when: ansible_facts['swaptotal_mb'] | int > 0
+  changed_when: true
+
+- name: Retirer le swap de /etc/fstab
+  ansible.builtin.replace:
+    path: /etc/fstab
+    regexp: '^([^#].*\sswap\s.*)$'
+    replace: '# \1'

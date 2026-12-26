@@ -1,0 +1,11 @@
+---
+github_owner: CHANGE_ME
+github_repo: devsecops-wordpress
+github_runner_name: "{{ inventory_hostname }}"
+github_runner_labels: "devsecops,linux"
+github_runner_version: ""
+github_runner_user: runner
+github_runner_dir: /opt/actions-runner
+github_runner_arch: "{{ 'x64' if ansible_facts['architecture'] == 'x86_64' else 'arm64' }}"
+wp_namespace: wordpress
+ci_namespace: ci

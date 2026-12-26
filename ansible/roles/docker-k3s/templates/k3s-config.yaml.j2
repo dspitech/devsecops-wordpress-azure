@@ -1,0 +1,18 @@
+# Gere par Ansible : ne pas modifier a la main
+write-kubeconfig-mode: "0600"
+disable:
+  - traefik            # remplace par Ingress-Nginx + ModSecurity
+secrets-encryption: true
+protect-kernel-defaults: true
+cluster-cidr: {{ k3s_cluster_cidr }}
+service-cidr: {{ k3s_service_cidr }}
+{% if k3s_tls_san | length > 0 %}
+tls-san:
+{% for san in k3s_tls_san %}
+  - {{ san }}
+{% endfor %}
+{% endif %}
+kubelet-arg:
+  - "max-pods=110"
+  - "image-gc-high-threshold=80"
+  - "image-gc-low-threshold=70"

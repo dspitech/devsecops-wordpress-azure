@@ -1,0 +1,31 @@
+---
+# Secrets generes une seule fois et conserves cote controleur dans ansible/.secrets/ (0600, hors git).
+# Le plugin "password" est idempotent : si le fichier existe, la valeur est relue, jamais regeneree.
+secrets_dir: "{{ playbook_dir }}/.secrets"
+_pw: "length=32 chars=ascii_letters,digits"
+
+sec_mariadb_root: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/mariadb_root ' ~ _pw) }}"
+sec_mariadb_user: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/mariadb_user ' ~ _pw) }}"
+sec_mariadb_exporter: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/mariadb_exporter ' ~ _pw) }}"
+
+sec_wp_auth_key: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/wp_auth_key length=64 chars=ascii_letters,digits') }}"
+sec_wp_secure_auth_key: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/wp_secure_auth_key length=64 chars=ascii_letters,digits') }}"
+sec_wp_logged_in_key: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/wp_logged_in_key length=64 chars=ascii_letters,digits') }}"
+sec_wp_nonce_key: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/wp_nonce_key length=64 chars=ascii_letters,digits') }}"
+sec_wp_auth_salt: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/wp_auth_salt length=64 chars=ascii_letters,digits') }}"
+sec_wp_secure_auth_salt: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/wp_secure_auth_salt length=64 chars=ascii_letters,digits') }}"
+sec_wp_logged_in_salt: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/wp_logged_in_salt length=64 chars=ascii_letters,digits') }}"
+sec_wp_nonce_salt: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/wp_nonce_salt length=64 chars=ascii_letters,digits') }}"
+
+sec_grafana_admin: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/grafana_admin ' ~ _pw) }}"
+sec_sonar_admin: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/sonarqube_admin ' ~ _pw) }}"
+sec_sonar_db: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/sonarqube_db ' ~ _pw) }}"
+sec_sonar_monitoring: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/sonarqube_monitoring ' ~ _pw) }}"
+sec_splunk_admin: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/splunk_admin ' ~ _pw) }}"
+sec_scan_bypass_token: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/scan_bypass_token length=40 chars=ascii_letters,digits') }}"
+
+# Le jeton HEC Splunk doit etre un GUID : 32 caracteres hexadecimaux formates en 8-4-4-4-12
+_hec_hex: "{{ lookup('ansible.builtin.password', secrets_dir ~ '/splunk_hec_hex length=32 chars=hexdigits') | lower }}"
+sec_splunk_hec_token: "{{ _hec_hex[0:8] }}-{{ _hec_hex[8:12] }}-{{ _hec_hex[12:16] }}-{{ _hec_hex[16:20] }}-{{ _hec_hex[20:32] }}"
+
+github_repo_url: "https://github.com/{{ github_owner }}/{{ github_repo }}.git"

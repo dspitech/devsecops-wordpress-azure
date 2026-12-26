@@ -1,0 +1,54 @@
+---
+# ======================================================================
+# Variables globales du projet. Tout ce qui est secret va dans vault.yml
+# ======================================================================
+
+# --- Hote ---------------------------------------------------------------
+admin_user: labadmin            # doit correspondre a admin_username de Terraform
+timezone: Europe/Paris
+
+# --- Depot GitHub (a renseigner AVANT le deploiement) ---------------------
+github_owner: CHANGE_ME         # compte ou organisation GitHub (ex : jdupont)
+github_repo: devsecops-wordpress
+github_repo_private: true       # true : Argo CD et le cluster utilisent le PAT pour lire le depot
+
+# --- Durcissement systeme -------------------------------------------------
+hardening_ssh_allow_users:
+  - "{{ admin_user }}"
+hardening_auto_reboot: false            # redemarrage automatique apres mises a jour de securite
+hardening_reboot_if_required: true      # redemarrage pendant le playbook si le noyau a change
+hardening_public_tcp_ports: [80, 443]
+
+# --- Cluster K3s ------------------------------------------------------------
+k3s_channel: stable             # canal de versions K3s ; epingler avec k3s_version pour figer
+k3s_version: ""                 # exemple : v1.35.1+k3s1 (laisser vide pour suivre le canal)
+k3s_cluster_cidr: 10.42.0.0/16
+k3s_service_cidr: 10.43.0.0/16
+k3s_tls_san: []                 # SAN supplementaires du certificat API (ex : IP publique)
+kubeconfig_path: /etc/rancher/k3s/k3s.yaml
+helm_version: v3.18.4
+
+# --- Versions des charts Helm ------------------------------------------------
+# Vide = derniere version disponible. Pour un environnement stable, epingler apres le premier
+# deploiement (helm list -A) et reporter la version ici.
+ingress_nginx_chart_version: "4.15.1"
+argocd_chart_version: "9.5.4"
+kube_prometheus_stack_chart_version: ""
+sonarqube_chart_version: "2026.6.1000"
+fluent_bit_chart_version: ""
+
+# --- Images ----------------------------------------------------------------------
+splunk_image: splunk/splunk:9.4.3
+
+# --- WAF ModSecurity -----------------------------------------------------------------
+waf_rule_engine: "On"           # On (blocage) ou DetectionOnly (journalisation seule)
+waf_scan_bypass_enabled: true   # autorise le pipeline DAST (en-tete secret) a passer en DetectionOnly
+
+# --- Runner GitHub Actions ------------------------------------------------------
+github_runner_enabled: true
+github_runner_name: "{{ inventory_hostname }}"
+github_runner_labels: "devsecops,linux"
+github_runner_version: ""       # vide = derniere version publiee
+
+# --- Application ------------------------------------------------------------------------
+wp_namespace: wordpress

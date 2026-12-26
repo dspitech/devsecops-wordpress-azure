@@ -1,0 +1,11 @@
+WordPress est deploye par le chart {{ .Chart.Name }} {{ .Chart.Version }}.
+
+  URL du site   : {{ include "wordpress-stack.siteUrl" . }}
+  Namespace     : {{ .Release.Namespace }}
+
+Verifications :
+  kubectl -n {{ .Release.Namespace }} get pods,svc,ingress,pvc,networkpolicy
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "wordpress-stack.name" . }}
+
+IMPORTANT : terminez l'installation WordPress (assistant web) immediatement apres le premier
+deploiement, tant que l'acces au site est restreint a votre adresse IP.

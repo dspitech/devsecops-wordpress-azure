@@ -1,0 +1,36 @@
+# Configuration Gitleaks : regles par defaut + regles specifiques au projet
+title = "devsecops-wordpress gitleaks"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "splunk-hec-token"
+description = "Jeton Splunk HTTP Event Collector affecte en clair"
+regex = '''(?i)(splunk[_-]?hec[_-]?token|hec[_-]?token)\s*[:=]\s*["']?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'''
+tags = ["splunk", "token"]
+
+[[rules]]
+id = "wordpress-salt-or-key"
+description = "Cle ou sel WordPress (AUTH_KEY, SALT...) code en dur"
+regex = '''(?i)(AUTH_KEY|SECURE_AUTH_KEY|LOGGED_IN_KEY|NONCE_KEY|AUTH_SALT|SECURE_AUTH_SALT|LOGGED_IN_SALT|NONCE_SALT)['"]?\s*[,:=]\s*['"][^'"\s]{32,}['"]'''
+tags = ["wordpress", "secret"]
+
+[[rules]]
+id = "ansible-vault-plaintext"
+description = "Fichier vault Ansible contenant un secret en clair"
+regex = '''vault_[a-z_]+\s*:\s*["']?(ghp_|github_pat_)[A-Za-z0-9_]{20,}'''
+path = '''(^|/)vault\.ya?ml$'''
+tags = ["ansible", "github"]
+
+[allowlist]
+description = "Exemples et documentation"
+paths = [
+  '''\.example$''',
+  '''(^|/)README\.md$''',
+  '''(^|/)docs/.*\.md$''',
+]
+regexes = [
+  '''CHANGE_ME''',
+  '''ghp_x{20,}''',
+]

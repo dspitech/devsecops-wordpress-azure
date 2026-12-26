@@ -1,0 +1,5 @@
+# CVE ou regles de configuration acceptees explicitement.
+# Format : un identifiant par ligne, toujours accompagne d'une justification et d'une date de revue.
+#
+# Exemple :
+# CVE-2024-0000   # faux positif, composant non charge, revue le 2026-12-15

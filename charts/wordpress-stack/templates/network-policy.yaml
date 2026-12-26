@@ -1,0 +1,113 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $ns := .Release.Namespace }}
+# 1. Refus par defaut de tout le trafic entrant et sortant du namespace
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wordpress-stack.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# 2. Resolution DNS pour tous les pods
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-egress
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wordpress-stack.labels" . | nindent 4 }}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# 3. WordPress : entrant depuis l'Ingress-Nginx et le noeud ; sortant vers MariaDB
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: wordpress-traffic
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wordpress-stack.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "wordpress-stack.wpSelector" . | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.ingressNamespace }}
+      ports:
+        - { protocol: TCP, port: {{ .Values.wordpress.containerPort }} }
+    {{- range .Values.networkPolicy.nodeCIDRs }}
+    - from:
+        - ipBlock:
+            cidr: {{ . }}
+      ports:
+        - { protocol: TCP, port: {{ $.Values.wordpress.containerPort }} }
+    {{- end }}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "wordpress-stack.dbSelector" . | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 3306 }
+    {{- if .Values.networkPolicy.allowExternalEgress }}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16]
+      ports:
+        - { protocol: TCP, port: 443 }
+        - { protocol: TCP, port: 80 }
+    {{- end }}
+---
+# 4. MariaDB : entrant uniquement depuis WordPress (3306) et Prometheus (9104) ; aucune sortie
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mariadb-traffic
+  namespace: {{ $ns }}
+  labels:
+    {{- include "wordpress-stack.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "wordpress-stack.dbSelector" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "wordpress-stack.wpSelector" . | nindent 14 }}
+      ports:
+        - { protocol: TCP, port: 3306 }
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.monitoringNamespace }}
+      ports:
+        - { protocol: TCP, port: 9104 }
+    {{- range .Values.networkPolicy.nodeCIDRs }}
+    - from:
+        - ipBlock:
+            cidr: {{ . }}
+      ports:
+        - { protocol: TCP, port: 3306 }
+        - { protocol: TCP, port: 9104 }
+    {{- end }}
+{{- end }}

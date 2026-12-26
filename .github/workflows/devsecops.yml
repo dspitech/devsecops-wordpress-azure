@@ -1,0 +1,360 @@
+name: DevSecOps Pipeline
+
+# Etapes : Gitleaks -> (SonarQube + Trivy IaC) -> build + Trivy image + push ghcr.io
+#          -> mise a jour GitOps (Argo CD) -> OWASP ZAP + WPScan
+# Toutes les etapes s'executent sur le runner auto-heberge installe par Ansible.
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devsecops-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:latest
+  SONAR_SCANNER_IMAGE: sonarsource/sonar-scanner-cli:latest
+  TRIVY_IMAGE: aquasec/trivy:latest
+  ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:stable
+  WPSCAN_IMAGE: wpscanteam/wpscan:latest
+  YQ_IMAGE: mikefarah/yq:latest
+  IMAGE_NAME: devsecops-wordpress
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Detection de secrets dans tout l'historique Git
+  # ---------------------------------------------------------------------------
+  gitleaks:
+    name: Gitleaks (secrets)
+    # Un runner auto-heberge ne doit jamais executer du code issu d'un fork
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, devsecops]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Analyse de l'historique complet
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo "$GITLEAKS_IMAGE" \
+            git --config=/repo/.gitleaks.toml --redact --verbose \
+            --report-format sarif --report-path=/repo/gitleaks.sarif /repo
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gitleaks-report
+          path: gitleaks.sarif
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # 2a. SAST : SonarQube sur les themes et plugins personnalises
+  # ---------------------------------------------------------------------------
+  sast-sonarqube:
+    name: SonarQube (SAST)
+    needs: gitleaks
+    runs-on: [self-hosted, linux, devsecops]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Ouvrir un acces local a SonarQube (port-forward)
+        run: |
+          kubectl -n sonarqube port-forward --address 127.0.0.1 svc/sonarqube-sonarqube 19001:9000 \
+            > "${RUNNER_TEMP}/sonar-pf.log" 2>&1 &
+          echo $! > "${RUNNER_TEMP}/sonar-pf.pid"
+          for i in $(seq 1 30); do
+            curl -fs http://127.0.0.1:19001/api/system/status | grep -q '"status":"UP"' && exit 0
+            sleep 5
+          done
+          echo "SonarQube injoignable" >&2; cat "${RUNNER_TEMP}/sonar-pf.log"; exit 1
+      - name: Analyse et attente du Quality Gate
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          test -n "$SONAR_TOKEN" || { echo "::error::Secret SONAR_TOKEN absent (voir README, section jetons)"; exit 1; }
+          docker run --rm --network host \
+            -e SONAR_TOKEN -e SONAR_HOST_URL=http://127.0.0.1:19001 \
+            -v "$PWD:/usr/src" "$SONAR_SCANNER_IMAGE" \
+            -Dsonar.qualitygate.wait=true -Dsonar.scm.revision="${GITHUB_SHA}"
+      - name: Fermer le port-forward
+        if: always()
+        run: kill "$(cat "${RUNNER_TEMP}/sonar-pf.pid")" 2>/dev/null || true
+
+  # ---------------------------------------------------------------------------
+  # 2b. Trivy : manifests Helm, Dockerfile, Terraform, Ansible
+  # ---------------------------------------------------------------------------
+  trivy-iac:
+    name: Trivy (Helm, Dockerfile, IaC)
+    needs: gitleaks
+    runs-on: [self-hosted, linux, devsecops]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint et rendu du chart Helm
+        run: |
+          helm lint charts/wordpress-stack
+          helm template wordpress charts/wordpress-stack --namespace wordpress \
+            --api-versions monitoring.coreos.com/v1 > rendered.yaml
+      - name: Scan bloquant (manifests rendus + Dockerfile)
+        run: |
+          mkdir -p "$HOME/.cache/trivy"
+          docker run --rm -v "$PWD:/work" -v "$HOME/.cache/trivy:/root/.cache" "$TRIVY_IMAGE" \
+            config --severity HIGH,CRITICAL --exit-code 1 --ignorefile /work/.trivyignore /work/rendered.yaml
+          docker run --rm -v "$PWD:/work" -v "$HOME/.cache/trivy:/root/.cache" "$TRIVY_IMAGE" \
+            config --severity HIGH,CRITICAL --exit-code 1 --ignorefile /work/.trivyignore /work/app
+      - name: Scan informatif (Terraform et Ansible)
+        run: |
+          for d in terraform ansible; do
+            docker run --rm -v "$PWD:/work" -v "$HOME/.cache/trivy:/root/.cache" "$TRIVY_IMAGE" \
+              config --severity HIGH,CRITICAL --exit-code 0 "/work/$d"
+          done
+
+  # ---------------------------------------------------------------------------
+  # 3. Build, scan de l'image, publication sur ghcr.io (jamais si le scan echoue)
+  # ---------------------------------------------------------------------------
+  build-scan-push:
+    name: Build, Trivy image, push ghcr.io
+    needs: [sast-sonarqube, trivy-iac]
+    runs-on: [self-hosted, linux, devsecops]
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image_repo: ${{ steps.meta.outputs.image_repo }}
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Calculer le nom de l'image
+        id: meta
+        run: |
+          OWNER="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "image_repo=ghcr.io/${OWNER}/${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: |
+          docker build --pull \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            -t "${{ steps.meta.outputs.image_repo }}:${{ steps.meta.outputs.image_tag }}" app
+      - name: Scan Trivy de l'image (CRITICAL et HIGH corrigeables bloquent)
+        run: |
+          mkdir -p "$HOME/.cache/trivy"
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache" "$TRIVY_IMAGE" \
+            image --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
+            "${{ steps.meta.outputs.image_repo }}:${{ steps.meta.outputs.image_tag }}"
+      - name: SBOM CycloneDX
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$HOME/.cache/trivy:/root/.cache" -v "$PWD:/out" "$TRIVY_IMAGE" \
+            image --format cyclonedx --output /out/sbom.cdx.json \
+            "${{ steps.meta.outputs.image_repo }}:${{ steps.meta.outputs.image_tag }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom
+          path: sbom.cdx.json
+      - name: Publier sur ghcr.io (branche main uniquement)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          push() {
+            for i in 1 2 3; do
+              docker push "$1" && return 0
+              echo "::warning::Publication refusee ou interrompue (tentative $i/3)"; sleep 15
+            done
+            return 1
+          }
+          push "${{ steps.meta.outputs.image_repo }}:${{ steps.meta.outputs.image_tag }}"
+          docker tag  "${{ steps.meta.outputs.image_repo }}:${{ steps.meta.outputs.image_tag }}" \
+                      "${{ steps.meta.outputs.image_repo }}:latest"
+          push "${{ steps.meta.outputs.image_repo }}:latest"
+          docker logout ghcr.io
+
+  # ---------------------------------------------------------------------------
+  # 4. GitOps : mise a jour du tag dans Git, Argo CD synchronise le cluster
+  # ---------------------------------------------------------------------------
+  deploy-gitops:
+    name: Mise a jour GitOps et synchronisation Argo CD
+    needs: build-scan-push
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, devsecops]
+    permissions:
+      contents: write
+    outputs:
+      gitops_sha: ${{ steps.commit.outputs.gitops_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Mettre a jour l'image dans values.yaml
+        env:
+          IMAGE_REPO: ${{ needs.build-scan-push.outputs.image_repo }}
+          IMAGE_TAG: ${{ needs.build-scan-push.outputs.image_tag }}
+        run: |
+          docker run --rm --user "$(id -u):$(id -g)" -e IMAGE_REPO -e IMAGE_TAG \
+            -v "$PWD:/workdir" "$YQ_IMAGE" -i \
+            '.wordpress.image.repository = strenv(IMAGE_REPO) | .wordpress.image.tag = strenv(IMAGE_TAG)' \
+            charts/wordpress-stack/values.yaml
+      - name: Commit et push
+        id: commit
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then
+            echo "Aucun changement de tag"
+          else
+            git add charts/wordpress-stack/values.yaml
+            git commit -m "ci: deploy ${{ needs.build-scan-push.outputs.image_tag }} [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
+          echo "gitops_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Forcer la synchronisation et attendre Synced et Healthy
+        run: |
+          EXPECTED="$(git rev-parse HEAD)"
+          kubectl -n argocd annotate application wordpress argocd.argoproj.io/refresh=hard --overwrite
+          for i in $(seq 1 60); do
+            REV="$(kubectl -n argocd get application wordpress -o jsonpath='{.status.sync.revision}')"
+            SYNC="$(kubectl -n argocd get application wordpress -o jsonpath='{.status.sync.status}')"
+            HEALTH="$(kubectl -n argocd get application wordpress -o jsonpath='{.status.health.status}')"
+            echo "tentative ${i}: revision=${REV} sync=${SYNC} health=${HEALTH}"
+            if [ "${REV}" = "${EXPECTED}" ] && [ "${SYNC}" = "Synced" ] && [ "${HEALTH}" = "Healthy" ]; then
+              kubectl -n wordpress rollout status deploy/wordpress --timeout=300s
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "Argo CD n'a pas atteint l'etat Synced/Healthy" >&2
+          exit 1
+
+  # ---------------------------------------------------------------------------
+  # 5. Garde-fou : un scanner ne doit jamais remplir l'assistant d'installation
+  # ---------------------------------------------------------------------------
+  wp-ready:
+    name: WordPress installe ?
+    needs: deploy-gitops
+    runs-on: [self-hosted, linux, devsecops]
+    outputs:
+      installed: ${{ steps.check.outputs.installed }}
+    steps:
+      - name: Verifier l'installation
+        id: check
+        env:
+          WP_HOST: ${{ vars.WP_HOST }}
+          SCAN_TOKEN: ${{ secrets.SCAN_BYPASS_TOKEN }}
+        run: |
+          test -n "$WP_HOST" || { echo "Variable GitHub WP_HOST non definie" >&2; exit 1; }
+          NODE_IP="$(hostname -I | awk '{print $1}')"
+          RESULT="$(curl -sS --max-time 30 --retry 5 --retry-delay 5 -o /dev/null \
+            --resolve "${WP_HOST}:80:${NODE_IP}" -H "X-DevSecOps-Scan: ${SCAN_TOKEN}" \
+            -w '%{http_code} %{redirect_url}' "http://${WP_HOST}/wp-login.php")"
+          case "$RESULT" in
+            *install.php*)
+              echo "installed=false" >> "$GITHUB_OUTPUT"
+              echo "::warning::WordPress non installe : ZAP et WPScan ignores. Terminez l'installation puis relancez le pipeline." ;;
+            200*)
+              echo "installed=true" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::Reponse inattendue de wp-login.php : ${RESULT}"; exit 1 ;;
+          esac
+
+  # ---------------------------------------------------------------------------
+  # 5a. DAST : OWASP ZAP (baseline passif)
+  # ---------------------------------------------------------------------------
+  dast-zap:
+    name: OWASP ZAP (DAST)
+    needs: [deploy-gitops, wp-ready]
+    if: needs.wp-ready.outputs.installed == 'true'
+    runs-on: [self-hosted, linux, devsecops]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan baseline
+        env:
+          WP_HOST: ${{ vars.WP_HOST }}
+          SCAN_TOKEN: ${{ secrets.SCAN_BYPASS_TOKEN }}
+        run: |
+          test -n "$WP_HOST" || { echo "Variable GitHub WP_HOST non definie" >&2; exit 1; }
+          NODE_IP="$(hostname -I | awk '{print $1}')"
+          mkdir -p zap-out && chmod 777 zap-out
+          cp .zap/rules.tsv zap-out/rules.tsv
+          set +e
+          docker run --rm --add-host "${WP_HOST}:${NODE_IP}" -v "$PWD/zap-out:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap-baseline.py -t "http://${WP_HOST}" -c rules.tsv -r zap-report.html -J zap-report.json -I \
+            -z "-config replacer.full_list(0).description=scan-header \
+                -config replacer.full_list(0).enabled=true \
+                -config replacer.full_list(0).matchtype=REQ_HEADER \
+                -config replacer.full_list(0).matchstr=X-DevSecOps-Scan \
+                -config replacer.full_list(0).regex=false \
+                -config replacer.full_list(0).replacement=${SCAN_TOKEN}"
+          RC=$?
+          set -e
+          echo "Code retour ZAP : ${RC} (0 = ok, 1 = regle FAIL declenchee, 2 = avertissements)"
+          [ "${RC}" -eq 0 ] || [ "${RC}" -eq 2 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: zap-report
+          path: zap-out/
+          if-no-files-found: ignore
+
+  # ---------------------------------------------------------------------------
+  # 5b. WPScan : audit specifique WordPress (coeur, plugins, themes, utilisateurs)
+  # ---------------------------------------------------------------------------
+  wpscan:
+    name: WPScan (audit WordPress)
+    needs: [deploy-gitops, wp-ready]
+    if: needs.wp-ready.outputs.installed == 'true'
+    runs-on: [self-hosted, linux, devsecops]
+    steps:
+      - name: Audit
+        env:
+          WP_HOST: ${{ vars.WP_HOST }}
+          SCAN_TOKEN: ${{ secrets.SCAN_BYPASS_TOKEN }}
+          WPSCAN_API_TOKEN: ${{ secrets.WPSCAN_API_TOKEN }}
+        run: |
+          test -n "$WP_HOST" || { echo "Variable GitHub WP_HOST non definie" >&2; exit 1; }
+          NODE_IP="$(hostname -I | awk '{print $1}')"
+          test -n "$WPSCAN_API_TOKEN" || { echo "::error::Secret WPSCAN_API_TOKEN obligatoire (https://wpscan.com/register)"; exit 1; }
+          mkdir -p wpscan-out && chmod 777 wpscan-out
+          set +e
+          docker run --rm --add-host "${WP_HOST}:${NODE_IP}" -v "$PWD/wpscan-out:/out" "$WPSCAN_IMAGE" \
+            --url "http://${WP_HOST}" --enumerate vp,vt,u --random-user-agent \
+            --headers "X-DevSecOps-Scan: ${SCAN_TOKEN}" \
+            --api-token "${WPSCAN_API_TOKEN}" \
+            --format json --output /out/wpscan.json
+          RC=$?
+          set -e
+          echo "Code retour WPScan : ${RC} (0 = ok, 5 = vulnerabilites detectees)"
+          if [ "${RC}" -ne 0 ] && [ -f wpscan-out/wpscan.json ]; then
+            python3 - <<'PY'
+          import json
+          report = json.load(open("wpscan-out/wpscan.json"))
+          if report.get("scan_aborted"):
+              print("Scan interrompu :", report["scan_aborted"])
+          def walk(node, path):
+              if isinstance(node, dict):
+                  for v in node.get("vulnerabilities") or []:
+                      print(f"- {path} | {v.get('title')} | corrige en : {v.get('fixed_in')}")
+                  for key, child in node.items():
+                      if key != "vulnerabilities":
+                          walk(child, f"{path}/{key}" if path else key)
+          walk(report, "")
+          PY
+          fi
+          [ "${RC}" -eq 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: wpscan-report
+          path: wpscan-out/
+          if-no-files-found: ignore

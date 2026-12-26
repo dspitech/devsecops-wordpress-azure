@@ -1,0 +1,75 @@
+---
+- name: Creer le repertoire de configuration K3s
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Deposer la configuration K3s
+  ansible.builtin.template:
+    src: k3s-config.yaml.j2
+    dest: /etc/rancher/k3s/config.yaml
+    owner: root
+    group: root
+    mode: "0644"  # aucun secret dedans ; lu par le wrapper kubectl des utilisateurs
+  notify: Restart k3s
+
+- name: Telecharger le script d'installation K3s
+  ansible.builtin.get_url:
+    url: https://get.k3s.io
+    dest: /usr/local/share/k3s-install.sh
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Installer K3s
+  ansible.builtin.command: /usr/local/share/k3s-install.sh
+  environment:
+    INSTALL_K3S_CHANNEL: "{{ k3s_channel }}"
+    INSTALL_K3S_VERSION: "{{ k3s_version }}"
+  args:
+    creates: /usr/local/bin/k3s
+
+- name: Activer K3s
+  ansible.builtin.service:
+    name: k3s
+    state: started
+    enabled: true
+
+- name: Attendre que le noeud soit Ready
+  ansible.builtin.command: k3s kubectl wait --for=condition=Ready node --all --timeout=60s
+  register: k3s_ready
+  retries: 10
+  delay: 15
+  until: k3s_ready.rc == 0
+  changed_when: false
+
+- name: Creer ~/.kube pour l'administrateur
+  ansible.builtin.file:
+    path: "/home/{{ admin_user }}/.kube"
+    state: directory
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0700"
+
+- name: Copier le kubeconfig pour l'administrateur
+  ansible.builtin.copy:
+    src: /etc/rancher/k3s/k3s.yaml
+    dest: "/home/{{ admin_user }}/.kube/config"
+    remote_src: true
+    owner: "{{ admin_user }}"
+    group: "{{ admin_user }}"
+    mode: "0600"
+
+- name: Definir KUBECONFIG par defaut (le wrapper kubectl de K3s ignore ~/.kube/config sinon)
+  ansible.builtin.copy:
+    dest: /etc/profile.d/kubeconfig.sh
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      if [ -r "$HOME/.kube/config" ]; then
+        export KUBECONFIG="$HOME/.kube/config"
+      fi

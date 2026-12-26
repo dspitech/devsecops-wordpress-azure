@@ -1,0 +1,8 @@
+---
+# Copier en vault.yml, renseigner, puis chiffrer :
+#   cp group_vars/all/vault.yml.example group_vars/all/vault.yml
+#   ansible-vault encrypt group_vars/all/vault.yml
+#
+# PAT GitHub classique, scopes requis : repo, read:packages
+# (enregistrement du runner, lecture du depot par Argo CD, pull des images ghcr.io)
+vault_github_pat: "ghp_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"

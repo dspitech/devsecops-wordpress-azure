@@ -1,0 +1,45 @@
+---
+# Les secrets ne sont jamais dans Git : ils sont crees ici puis references par le chart Helm
+# (secrets.existingSecret = wordpress-credentials, imagePullSecrets = ghcr-pull).
+- name: Secret des identifiants WordPress et MariaDB
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: wordpress-credentials
+        namespace: "{{ wp_namespace }}"
+      type: Opaque
+      data:
+        mariadb-root-password: "{{ sec_mariadb_root | b64encode }}"
+        mariadb-password: "{{ sec_mariadb_user | b64encode }}"
+        mariadb-exporter-password: "{{ sec_mariadb_exporter | b64encode }}"
+        wp-auth-key: "{{ sec_wp_auth_key | b64encode }}"
+        wp-secure-auth-key: "{{ sec_wp_secure_auth_key | b64encode }}"
+        wp-logged-in-key: "{{ sec_wp_logged_in_key | b64encode }}"
+        wp-nonce-key: "{{ sec_wp_nonce_key | b64encode }}"
+        wp-auth-salt: "{{ sec_wp_auth_salt | b64encode }}"
+        wp-secure-auth-salt: "{{ sec_wp_secure_auth_salt | b64encode }}"
+        wp-logged-in-salt: "{{ sec_wp_logged_in_salt | b64encode }}"
+        wp-nonce-salt: "{{ sec_wp_nonce_salt | b64encode }}"
+  no_log: true
+
+- name: Secret de pull pour ghcr.io
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: ghcr-pull
+        namespace: "{{ wp_namespace }}"
+      type: kubernetes.io/dockerconfigjson
+      data:
+        .dockerconfigjson: >-
+          {{ {'auths': {'ghcr.io': {
+               'username': github_owner,
+               'password': vault_github_pat,
+               'auth': (github_owner ~ ':' ~ vault_github_pat) | b64encode}}}
+             | to_json | b64encode }}
+  no_log: true

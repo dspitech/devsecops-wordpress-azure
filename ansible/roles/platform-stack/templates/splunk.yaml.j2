@@ -1,0 +1,211 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: splunk-credentials
+  namespace: splunk
+type: Opaque
+stringData:
+  password: "{{ sec_splunk_admin }}"
+  hec-token: "{{ sec_splunk_hec_token }}"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: splunk-devsecops-app
+  namespace: splunk
+data:
+  app.conf: |
+    [install]
+    state = enabled
+    [ui]
+    is_visible = false
+    label = DevSecOps
+    [launcher]
+    author = devsecops-wordpress
+    version = 1.0.0
+    description = Index et alertes de detection pour la plateforme DevSecOps WordPress
+  indexes.conf: |
+    [k8s_logs]
+    homePath = $SPLUNK_DB/k8s_logs/db
+    coldPath = $SPLUNK_DB/k8s_logs/colddb
+    thawedPath = $SPLUNK_DB/k8s_logs/thaweddb
+    frozenTimePeriodInSecs = 1209600
+    maxTotalDataSizeMB = 5000
+
+    [waf_logs]
+    homePath = $SPLUNK_DB/waf_logs/db
+    coldPath = $SPLUNK_DB/waf_logs/colddb
+    thawedPath = $SPLUNK_DB/waf_logs/thaweddb
+    frozenTimePeriodInSecs = 2592000
+    maxTotalDataSizeMB = 3000
+
+    [host_audit]
+    homePath = $SPLUNK_DB/host_audit/db
+    coldPath = $SPLUNK_DB/host_audit/colddb
+    thawedPath = $SPLUNK_DB/host_audit/thaweddb
+    frozenTimePeriodInSecs = 2592000
+    maxTotalDataSizeMB = 2000
+  savedsearches.conf: |
+    [DevSecOps - WAF pic de requetes bloquees]
+    search = index=waf_logs | spath input=log path=transaction.response.http_code output=http_code | where http_code=403
+    enableSched = 1
+    cron_schedule = */5 * * * *
+    dispatch.earliest_time = -5m
+    dispatch.latest_time = now
+    counttype = number of events
+    relation = greater than
+    quantity = 20
+    alert.track = 1
+    alert.severity = 4
+
+    [DevSecOps - Echecs d'authentification SSH]
+    search = index=host_audit ("Invalid user" OR "authentication failure" OR "Failed publickey" OR "Connection closed by authenticating user")
+    enableSched = 1
+    cron_schedule = */5 * * * *
+    dispatch.earliest_time = -15m
+    dispatch.latest_time = now
+    counttype = number of events
+    relation = greater than
+    quantity = 10
+    alert.track = 1
+    alert.severity = 4
+
+    [DevSecOps - Force brute wp-login]
+    search = index=k8s_logs "POST" "wp-login.php"
+    enableSched = 1
+    cron_schedule = */5 * * * *
+    dispatch.earliest_time = -10m
+    dispatch.latest_time = now
+    counttype = number of events
+    relation = greater than
+    quantity = 20
+    alert.track = 1
+    alert.severity = 5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: splunk
+  namespace: splunk
+  labels:
+    app.kubernetes.io/name: splunk
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: splunk
+  ports:
+    - name: web
+      port: 8000
+      targetPort: web
+    - name: hec
+      port: 8088
+      targetPort: hec
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: splunk
+  namespace: splunk
+  labels:
+    app.kubernetes.io/name: splunk
+spec:
+  serviceName: splunk
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: splunk
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: splunk
+    spec:
+      securityContext:
+        fsGroup: 41812
+        seccompProfile:
+          type: RuntimeDefault
+      terminationGracePeriodSeconds: 120
+      initContainers:
+        # Copie l'app dans un volume inscriptible : Splunk ne peut pas demarrer
+        # correctement avec des fichiers ConfigMap en lecture seule sous etc/.
+        - name: install-app
+          image: "{{ splunk_image }}"
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c", "mkdir -p /app/default && cp /config/*.conf /app/default/"]
+          securityContext:
+            runAsUser: 41812
+            runAsGroup: 41812
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: app-config
+              mountPath: /config
+            - name: app
+              mountPath: /app
+      containers:
+        - name: splunk
+          image: "{{ splunk_image }}"
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: SPLUNK_START_ARGS
+              value: "--accept-license"
+            - name: SPLUNK_GENERAL_TERMS
+              value: "--accept-sgt-current-at-splunk-com"
+            - name: SPLUNK_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: splunk-credentials
+                  key: password
+            - name: SPLUNK_HEC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: splunk-credentials
+                  key: hec-token
+          ports:
+            - name: web
+              containerPort: 8000
+            - name: hec
+              containerPort: 8088
+          # L'image officielle demarre en "ansible" puis passe en "splunk" via sudo :
+          # l'elevation de privileges doit rester possible (conforme PSA baseline).
+          securityContext:
+            allowPrivilegeEscalation: true
+          resources:
+            requests:
+              cpu: 500m
+              memory: 3Gi
+            limits:
+              memory: 6Gi
+          startupProbe:
+            tcpSocket:
+              port: web
+            periodSeconds: 15
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: web
+            periodSeconds: 20
+          livenessProbe:
+            tcpSocket:
+              port: web
+            periodSeconds: 30
+            failureThreshold: 6
+          volumeMounts:
+            - name: data
+              mountPath: /opt/splunk/var
+            - name: app
+              mountPath: /opt/splunk/etc/apps/devsecops
+      volumes:
+        - name: app-config
+          configMap:
+            name: splunk-devsecops-app
+        - name: app
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 20Gi

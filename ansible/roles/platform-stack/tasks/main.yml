@@ -1,0 +1,38 @@
+---
+- name: Prerequis (depots Helm, repertoire des secrets)
+  ansible.builtin.import_tasks: prerequisites.yml
+
+- name: Namespaces et Pod Security Admission
+  ansible.builtin.import_tasks: namespaces.yml
+
+- name: Prometheus et Grafana
+  ansible.builtin.import_tasks: monitoring.yml
+  tags: [monitoring]
+
+- name: Ingress-Nginx avec ModSecurity
+  ansible.builtin.import_tasks: ingress.yml
+  tags: [ingress]
+
+- name: Argo CD
+  ansible.builtin.import_tasks: argocd.yml
+  tags: [argocd]
+
+- name: SonarQube
+  ansible.builtin.import_tasks: sonarqube.yml
+  tags: [sonarqube]
+
+- name: Splunk Enterprise
+  ansible.builtin.import_tasks: splunk.yml
+  tags: [splunk]
+
+- name: Fluent Bit vers Splunk
+  ansible.builtin.import_tasks: logging.yml
+  tags: [logging]
+
+- name: Secrets applicatifs WordPress
+  ansible.builtin.import_tasks: wordpress-bootstrap.yml
+  tags: [wordpress]
+
+- name: Declaration GitOps (AppProject et Application Argo CD)
+  ansible.builtin.import_tasks: gitops.yml
+  tags: [gitops]

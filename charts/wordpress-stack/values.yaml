@@ -1,0 +1,115 @@
+# ---------------------------------------------------------------------------
+# Valeurs par defaut du chart wordpress-stack.
+# L'image est mise a jour automatiquement par le pipeline (repository et tag).
+# Aucun secret ici : les identifiants sont dans le Secret "wordpress-credentials"
+# cree par Ansible (voir secrets.existingSecret).
+# ---------------------------------------------------------------------------
+
+wordpress:
+  image:
+    repository: ghcr.io/CHANGE_ME/devsecops-wordpress
+    tag: latest
+    pullPolicy: IfNotPresent
+  imagePullSecrets:
+    - name: ghcr-pull
+  replicaCount: 1
+  containerPort: 8080
+  # URL publique du site. Vide = http(s)://<ingress.host>
+  siteUrl: ""
+  # Toute modification de fichiers depuis l'interface est interdite (infrastructure immuable)
+  extraConfig: |
+    define( 'DISALLOW_FILE_MODS', true );
+    define( 'DISALLOW_FILE_EDIT', true );
+    define( 'WP_AUTO_UPDATE_CORE', false );
+    define( 'FORCE_SSL_ADMIN', false );
+  persistence:
+    enabled: true
+    size: 5Gi
+    storageClass: ""
+    accessMode: ReadWriteOnce
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 512Mi
+  probes:
+    startup:
+      failureThreshold: 30
+      periodSeconds: 5
+    readiness:
+      periodSeconds: 10
+    liveness:
+      periodSeconds: 20
+      failureThreshold: 5
+
+mariadb:
+  image:
+    repository: mariadb
+    tag: "11.4"
+    pullPolicy: IfNotPresent
+  database: wordpress
+  user: wordpress
+  persistence:
+    size: 8Gi
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 768Mi
+  exporter:
+    enabled: true
+    image:
+      repository: prom/mysqld-exporter
+      tag: v0.17.2
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 64Mi
+
+ingress:
+  enabled: true
+  className: nginx
+  # A adapter : nom DNS, ou <IP-publique>.nip.io pour un laboratoire sans DNS
+  host: wp.example.com
+  tls:
+    enabled: false
+    secretName: wordpress-tls
+  modsecurity:
+    enabled: true
+    owaspCoreRules: true
+  rateLimit:
+    rps: 20
+    connections: 30
+  annotations: {}
+
+networkPolicy:
+  enabled: true
+  ingressNamespace: ingress-nginx
+  monitoringNamespace: monitoring
+  # Sous-reseau du noeud : sondes kubelet et acces local depuis la VM
+  nodeCIDRs:
+    - 10.20.1.0/24
+  # Sortie Internet de WordPress (mises a jour, API externes). Desactivee par defaut.
+  allowExternalEgress: false
+
+metrics:
+  serviceMonitor:
+    enabled: true
+    interval: 60s
+    labels:
+      release: kube-prometheus-stack
+
+secrets:
+  # Secret existant contenant les mots de passe et les sels WordPress (cree par Ansible).
+  # Laisser vide uniquement pour un test local : le chart creera alors le Secret depuis secrets.values.
+  existingSecret: wordpress-credentials
+  values: {}
+  #  mariadbRootPassword: ""
+  #  mariadbPassword: ""
+  #  mariadbExporterPassword: ""
+  #  wpAuthKey: ""  (et les 7 autres cles et sels)

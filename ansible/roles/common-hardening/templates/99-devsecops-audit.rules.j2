@@ -1,0 +1,34 @@
+# Gere par Ansible : ne pas modifier a la main
+-D
+-b 8192
+-f 1
+
+# Identites et privileges
+-w /etc/passwd -p wa -k identity
+-w /etc/shadow -p wa -k identity
+-w /etc/group -p wa -k identity
+-w /etc/gshadow -p wa -k identity
+-w /etc/sudoers -p wa -k sudoers
+-w /etc/sudoers.d/ -p wa -k sudoers
+-w /var/log/sudo.log -p wa -k sudo_log
+
+# SSH
+-w /etc/ssh/sshd_config -p wa -k sshd
+-w /etc/ssh/sshd_config.d/ -p wa -k sshd
+
+# K3s et Docker
+-w /etc/rancher/ -p wa -k k3s_config
+-w /etc/docker/ -p wa -k docker_config
+
+# Taches planifiees
+-w /etc/crontab -p wa -k cron
+-w /etc/cron.d/ -p wa -k cron
+-w /var/spool/cron/ -p wa -k cron
+
+# Commandes executees en root par un utilisateur humain
+-a always,exit -F arch=b64 -S execve -F euid=0 -F auid>=1000 -F auid!=-1 -k root_commands
+
+# Modules noyau, horloge, montages
+-a always,exit -F arch=b64 -S init_module,finit_module,delete_module -k modules
+-a always,exit -F arch=b64 -S adjtimex,settimeofday,clock_settime -k time_change
+-a always,exit -F arch=b64 -S mount -F auid>=1000 -F auid!=-1 -k mounts

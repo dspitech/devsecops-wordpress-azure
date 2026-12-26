@@ -1,0 +1,17 @@
+---
+- name: Creer les namespaces avec leur niveau Pod Security
+  kubernetes.core.k8s:
+    state: present
+    definition:
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: "{{ item.name }}"
+        labels:
+          app.kubernetes.io/part-of: devsecops-wordpress
+          pod-security.kubernetes.io/enforce: "{{ item.psa }}"
+          pod-security.kubernetes.io/audit: restricted
+          pod-security.kubernetes.io/warn: restricted
+  loop: "{{ platform_namespaces }}"
+  loop_control:
+    label: "{{ item.name }} ({{ item.psa }})"

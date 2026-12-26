@@ -1,0 +1,120 @@
+{{- $name := include "wordpress-stack.name" . }}
+{{- $secret := include "wordpress-stack.secretName" . }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "wordpress-stack.labels" . | nindent 4 }}
+    {{- include "wordpress-stack.wpSelector" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.wordpress.replicaCount }}
+  # Volume RWO : remplacement sans chevauchement des pods
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "wordpress-stack.wpSelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wordpress-stack.wpSelector" . | nindent 8 }}
+    spec:
+      serviceAccountName: {{ $name }}
+      automountServiceAccountToken: false
+      {{- with .Values.wordpress.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 33
+        runAsGroup: 33
+        fsGroup: 33
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: wordpress
+          image: "{{ .Values.wordpress.image.repository }}:{{ .Values.wordpress.image.tag }}"
+          imagePullPolicy: {{ .Values.wordpress.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.wordpress.containerPort }}
+          env:
+            - name: WORDPRESS_DB_HOST
+              value: {{ include "wordpress-stack.mariadbName" . }}:3306
+            - name: WORDPRESS_DB_NAME
+              value: {{ .Values.mariadb.database | quote }}
+            - name: WORDPRESS_DB_USER
+              value: {{ .Values.mariadb.user | quote }}
+            - name: WORDPRESS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: mariadb-password
+            {{- range $env, $key := dict "WORDPRESS_AUTH_KEY" "wp-auth-key" "WORDPRESS_SECURE_AUTH_KEY" "wp-secure-auth-key" "WORDPRESS_LOGGED_IN_KEY" "wp-logged-in-key" "WORDPRESS_NONCE_KEY" "wp-nonce-key" "WORDPRESS_AUTH_SALT" "wp-auth-salt" "WORDPRESS_SECURE_AUTH_SALT" "wp-secure-auth-salt" "WORDPRESS_LOGGED_IN_SALT" "wp-logged-in-salt" "WORDPRESS_NONCE_SALT" "wp-nonce-salt" }}
+            - name: {{ $env }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: {{ $key }}
+            {{- end }}
+            - name: WORDPRESS_CONFIG_EXTRA
+              value: |
+                define( 'WP_HOME', '{{ include "wordpress-stack.siteUrl" . }}' );
+                define( 'WP_SITEURL', '{{ include "wordpress-stack.siteUrl" . }}' );
+                {{- .Values.wordpress.extraConfig | nindent 16 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            {{- toYaml .Values.wordpress.resources | nindent 12 }}
+          startupProbe:
+            tcpSocket:
+              port: http
+            {{- toYaml .Values.wordpress.probes.startup | nindent 12 }}
+          readinessProbe:
+            tcpSocket:
+              port: http
+            {{- toYaml .Values.wordpress.probes.readiness | nindent 12 }}
+          livenessProbe:
+            tcpSocket:
+              port: http
+            {{- toYaml .Values.wordpress.probes.liveness | nindent 12 }}
+          volumeMounts:
+            - name: html
+              mountPath: /var/www/html
+            - name: tmp
+              mountPath: /tmp
+            - name: apache-run
+              mountPath: /var/run/apache2
+            - name: apache-lock
+              mountPath: /var/lock/apache2
+            - name: uploads
+              mountPath: /data/uploads
+      volumes:
+        - name: html
+          emptyDir:
+            sizeLimit: 1Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+        - name: apache-run
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: apache-lock
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: uploads
+          {{- if .Values.wordpress.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ $name }}-uploads
+          {{- else }}
+          emptyDir:
+            sizeLimit: 1Gi
+          {{- end }}
