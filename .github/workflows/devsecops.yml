@@ -40,7 +40,7 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, linux, devsecops]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Analyse de l'historique complet
@@ -63,7 +63,7 @@ jobs:
     needs: gitleaks
     runs-on: [self-hosted, linux, devsecops]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Ouvrir un acces local a SonarQube (port-forward)
@@ -97,7 +97,7 @@ jobs:
     needs: gitleaks
     runs-on: [self-hosted, linux, devsecops]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Lint et rendu du chart Helm
         run: |
           helm lint charts/wordpress-stack
@@ -131,7 +131,7 @@ jobs:
       image_repo: ${{ steps.meta.outputs.image_repo }}
       image_tag: ${{ steps.meta.outputs.image_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Calculer le nom de l'image
         id: meta
         run: |
@@ -193,7 +193,7 @@ jobs:
     outputs:
       gitops_sha: ${{ steps.commit.outputs.gitops_sha }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - name: Mettre a jour l'image dans values.yaml
@@ -277,7 +277,7 @@ jobs:
     if: needs.wp-ready.outputs.installed == 'true'
     runs-on: [self-hosted, linux, devsecops]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Scan baseline
         env:
           WP_HOST: ${{ vars.WP_HOST }}
