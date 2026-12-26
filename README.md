@@ -1,9 +1,19 @@
 # DevSecOps WordPress : déploiement automatisé, sécurisation et observabilité sur Azure
 
+
 Plateforme complète et reproductible pour héberger un site WordPress sur Microsoft Azure, avec une chaîne CI/CD qui contrôle la sécurité à chaque étape, un déploiement continu GitOps, un pare-feu applicatif et une supervision centralisée.
 
 Tout est décrit en code : l'infrastructure (Terraform), la configuration des serveurs (Ansible), l'application (Docker et Helm), le déploiement (Argo CD) et le pipeline (GitHub Actions).
 
+| Information | Détail |
+|---|---|
+| **Titre** | DevSecOps WordPress : déploiement automatisé, sécurisation et observabilité sur Azure |
+| **Auteur** | LO Pape |
+| **Date de publication** | 26 décembre 2026 |
+| **Version** | 1.0.0 |
+| **Type de document** | Portefeuille de projets techniques |
+| **Environnement** | Microsoft Azure, Ubuntu Server 24.04 LTS, K3s (Kubernetes) |
+| **Licence** | MIT |
 ---
 
 ## Table des matières
@@ -93,40 +103,8 @@ Le flux de travail est le suivant :
 
 ## 5. Architecture
 
-```text
-                          Développeur
-                              |
-                              | git push
-                              v
-   +----------------------- GitHub ------------------------+
-   |  Dépôt  ---->  GitHub Actions  ---->  ghcr.io (images)  |
-   +--------------------------+------------------------------+
-                              | jobs envoyés au runner auto-hébergé
-                              v
- +------------------------ Azure (Terraform) ---------------------------------+
- |  Resource Group > VNet > Subnet > NSG (SSH: votre IP, 80/443: votre IP)     |
- |                                                                             |
- |  VM Ubuntu 24.04 LTS (durcie par Ansible : UFW, SSH, auditd, fail2ban)      |
- |  +------------------------------------------------------------------------+ |
- |  |  Runner GitHub (utilisateur dédié, kubeconfig à droits minimaux)       | |
- |  |                                                                        | |
- |  |  K3s                                                                   | |
- |  |  +-------------------------------------------------------------------+ | |
- |  |  | ns ingress-nginx : Ingress-Nginx + ModSecurity (OWASP CRS)        | | |
- |  |  |        | HTTP                                                     | | |
- |  |  |        v                                                          | | |
- |  |  | ns wordpress : WordPress (non-root) --3306--> MariaDB (PVC)       | | |
- |  |  |        ^ NetworkPolicies : refus par défaut, flux explicites      | | |
- |  |  |                                                                   | | |
- |  |  | ns argocd     : Argo CD (synchronise charts/wordpress-stack)      | | |
- |  |  | ns sonarqube  : SonarQube + PostgreSQL                            | | |
- |  |  | ns monitoring : Prometheus, Grafana, exporters                    | | |
- |  |  | ns splunk     : Splunk Enterprise (HEC 8088, Web 8000)            | | |
- |  |  | ns logging    : Fluent Bit (DaemonSet) --HEC--> Splunk            | | |
- |  |  +-------------------------------------------------------------------+ | |
- |  +------------------------------------------------------------------------+ |
- +-----------------------------------------------------------------------------+
-```
+<img width="1344" height="756" alt="image" src="https://github.com/user-attachments/assets/57d8866f-fc30-4fbe-838c-7450605eb32d" />
+
 
 **Principes de flux**
 - Seuls les ports 22 (votre IP), 80 et 443 (votre IP par défaut) sont ouverts sur Azure. L'API Kubernetes, Argo CD, Grafana, SonarQube et Splunk ne sont jamais exposés : l'accès se fait par tunnel SSH.
@@ -388,62 +366,94 @@ Respectez l'ordre. Sauf mention contraire, les commandes se lancent sur **devops
 ### Étape 1. Installer les outils
 
 ```bash
+# 1. Mettre à jour la liste des paquets disponibles sur Ubuntu
 sudo apt update
+
+# 2. Installer les outils indispensables au projet DevSecOps
+# Git : gestion du code source
+# GitHub CLI : interaction avec GitHub depuis le terminal
+# Curl et Wget : téléchargement de fichiers
+# Unzip : extraction des archives
+# OpenSSH Client : connexion SSH aux machines distantes
+# Pipx : installation isolée des outils Python
+# GnuPG : gestion des clés et signatures cryptographiques
+# Lsb-release : identification de la version Ubuntu
 sudo apt install -y git gh curl wget unzip openssh-client pipx gnupg lsb-release
 
-# Azure CLI
+
+# 3. Installer Azure CLI
+# Télécharger et exécuter le script officiel d'installation Microsoft
+# Azure CLI permettra de gérer les ressources Azure depuis le terminal
 curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
 
-# Terraform
+
+# 4. Ajouter la clé GPG officielle du dépôt HashiCorp
+# Cette clé permet de vérifier l'authenticité des paquets Terraform téléchargés
 wget -O- https://apt.releases.hashicorp.com/gpg | sudo gpg --dearmor -o /usr/share/keyrings/hashicorp-archive-keyring.gpg
+
+# 5. Ajouter le dépôt officiel HashiCorp à la liste des dépôts Ubuntu
+# La version de la distribution est détectée automatiquement
 echo "deb [signed-by=/usr/share/keyrings/hashicorp-archive-keyring.gpg] https://apt.releases.hashicorp.com $(lsb_release -cs) main" | sudo tee /etc/apt/sources.list.d/hashicorp.list
+
+# 6. Actualiser la liste des paquets et installer Terraform
 sudo apt update && sudo apt install -y terraform
 
-# Ansible
+
+# 7. Installer Ansible avec Pipx
+# L'option --include-deps installe également les dépendances nécessaires
+# Pipx isole Ansible dans son propre environnement Python
 pipx install --include-deps ansible
+
+# 8. Ajouter le répertoire des exécutables Pipx au PATH
+# Cette configuration permet d'exécuter Ansible depuis le terminal
 pipx ensurepath && export PATH="$HOME/.local/bin:$PATH"
 
+
+# 9. Vérifier les versions des outils installés
+# Azure CLI : gestion de l'infrastructure Azure
+# Terraform : Infrastructure as Code (IaC)
+# Ansible : automatisation et configuration des serveurs
 az version; terraform version; ansible --version
 ```
 
 ### Étape 2. Préparer le projet et le dépôt GitHub
 
 ```bash
-cd ~
-# depuis un autre ordinateur : scp devsecops-wordpress-corrige.zip <UTILISATEUR>@<IP_DEVOPS>:~
-unzip devsecops-wordpress-corrige.zip     # crée ~/devsecops-wordpress
+# 1. Cloner le dépôt GitHub contenant le projet DevSecOps WordPress sur Azure
+# Cette commande télécharge le code source du projet sur la machine locale
+git clone https://github.com/dspitech/devsecops-wordpress-azure.git
+
+# 2. Accéder au répertoire du projet cloné
+cd devsecops-wordpress-azure
+
+
+# 3. Se connecter à son compte Microsoft Azure avec un code d'authentification
+# Cette méthode permet de s'authentifier sans ouvrir directement un navigateur sur la VM
 az login --use-device-code
+
+# 4. Sélectionner l'abonnement Azure à utiliser pour le déploiement
+# Remplacer <ID_ABONNEMENT> par l'identifiant réel de l'abonnement Azure
 az account set --subscription "<ID_ABONNEMENT>"
+
+
+# 5. Se connecter à GitHub CLI en demandant le scope workflow
+# Ce scope autorise notamment la gestion des workflows GitHub Actions
 gh auth login -s workflow
+
+# 6. Configurer Git pour utiliser l'authentification GitHub CLI
+# Permet d'effectuer des opérations Git authentifiées depuis le terminal
 gh auth setup-git
+
+
+# 7. Configurer le nom de l'utilisateur Git pour les commits
+# Remplacer <VOTRE_NOM> par le nom ou pseudonyme souhaité
 git config --global user.name "<VOTRE_NOM>"
+
+# 8. Configurer l'adresse e-mail associée aux commits Git
+# Remplacer <VOTRE_EMAIL> par l'adresse e-mail souhaitée
 git config --global user.email "<VOTRE_EMAIL>"
 ```
 
-Si `~/devsecops-wordpress` existe déjà, renommez-le **avant** de décompresser (`mv ~/devsecops-wordpress ~/devsecops-wordpress.ancien`). Il contient peut-être l'état Terraform et les anciens secrets.
-
-Choisissez **un seul** des deux cas.
-
-**Cas A : le dépôt GitHub n'existe pas encore**
-
-```bash
-cd ~/devsecops-wordpress
-git init -b main
-gh repo create devsecops-wordpress --private --source=. --remote=origin
-```
-
-**Cas B : le dépôt existe déjà**
-
-```bash
-cd ~
-gh repo clone <COMPTE>/devsecops-wordpress depot
-cp -a devsecops-wordpress/. depot/
-mv devsecops-wordpress devsecops-wordpress.zip-extrait
-mv depot devsecops-wordpress
-cd devsecops-wordpress && git status --short
-```
-
-Relisez la liste affichée : la copie remplace vos fichiers par ceux corrigés.
 
 ### Étape 3. Créer les jetons
 
@@ -462,55 +472,148 @@ Règles : donnez une date d'expiration courte, ne collez jamais un jeton dans un
 ### Étape 4. Créer l'infrastructure Azure (payant)
 
 ```bash
+# 1. Accéder au répertoire Terraform du projet DevSecOps
 cd ~/devsecops-wordpress/terraform
-curl -4 -s https://ifconfig.me; echo          # votre IP publique
+
+
+# 2. Récupérer l'adresse IP publique de la machine depuis laquelle on travaille
+# L'option -4 force l'utilisation du protocole IPv4
+# Cette IP sera utilisée pour configurer les règles d'accès réseau
+curl -4 -s https://ifconfig.me; echo
+
+# 3. Créer le fichier terraform.tfvars contenant l'adresse IP publique
+# Remplacer <CETTE_IP> par l'adresse IP obtenue à l'étape précédente
+# Ce fichier permet de transmettre les variables personnalisées à Terraform
 echo 'my_ip = "<CETTE_IP>"' > terraform.tfvars
+
+
+# 4. Initialiser Terraform
+# Télécharger les providers et installer les dépendances nécessaires au projet
 terraform init
+
+# 5. Vérifier la syntaxe et la cohérence des fichiers de configuration Terraform
 terraform validate
+
+# 6. Générer un plan d'exécution Terraform et l'enregistrer dans le fichier tfplan
+# Cette étape permet de visualiser les ressources qui seront créées, modifiées ou supprimées
 terraform plan -out tfplan
+
+# 7. Appliquer le plan Terraform précédemment généré
+# Cette commande provisionne réellement les ressources dans Azure
 terraform apply tfplan
-terraform output                              # à lancer dans terraform/
+
+# 8. Afficher les informations de sortie générées par Terraform
+# Cette commande doit être exécutée depuis le répertoire terraform/
+# Elle permet notamment de récupérer les adresses IP et autres informations utiles
+terraform output
 ```
 
-Si la nouvelle VM reprend une ancienne IP : `ssh-keygen -R <IP_VM>`.
+<img width="945" height="495" alt="image" src="https://github.com/user-attachments/assets/6f30009a-6b44-4f18-827c-f1e95e75f1c4" />
+
 
 ### Étape 5. Personnaliser et publier
 
 ```bash
+# 1. Accéder au répertoire principal du projet DevSecOps
 cd ~/devsecops-wordpress
+
+
+# 2. Exécuter le script de personnalisation du projet
+# Ce script permet d'adapter la configuration du projet à votre environnement
 bash scripts/personnaliser.sh
+
+
+# 3. Ajouter les fichiers modifiés, supprimés et nouveaux à la zone de staging Git
+# L'option -A prend en compte toutes les modifications du projet
 git add -A
+
+
+# 4. Vérifier qu'aucun fichier sensible n'a été ajouté à l'index Git
+# Recherche notamment les fichiers Terraform, les clés SSH,
+# les inventaires Ansible et les fichiers contenant des secrets
+# Si un fichier sensible est détecté, afficher un message STOP
 git status --short | grep -E "tfstate|tfvars$|devsecops_rsa|inventory.ini$|vault.yml$|\.secrets" && echo "STOP : fichier secret indexe"
+
+
+# 5. Créer un commit contenant les modifications du projet
+# Le message décrit la configuration du déploiement
 git commit -m "chore: configuration du deploiement"
+
+
+# 6. Publier les modifications sur la branche main du dépôt GitHub
+# L'option -u configure origin/main comme branche de suivi
 git push -u origin main
 ```
 
 Ce premier push met un pipeline en file d'attente alors que rien n'est prêt. Annulez-le :
 
 ```bash
+# 1. Afficher les trois dernières exécutions des workflows GitHub Actions
+# Permet de consulter leur statut : success, failure, in_progress ou cancelled
 gh run list --limit 3
+
+
+# 2. Annuler une exécution de workflow GitHub Actions
+# Remplacer <ID> par l'identifiant réel du workflow à annuler
+# Cette commande interrompt l'exécution sélectionnée
 gh run cancel <ID>
 ```
+
+<img width="945" height="587" alt="image" src="https://github.com/user-attachments/assets/8ea2c458-e3f4-4cc1-a72f-73b94c4ae4d0" />
+
 
 ### Étape 6. Configurer la VM avec Ansible
 
 ```bash
+# 1. Accéder au répertoire Ansible du projet DevSecOps
 cd ~/devsecops-wordpress/ansible
+
+# 2. Installer les collections Ansible nécessaires au déploiement
+# Les dépendances sont définies dans requirements.yml
 ansible-galaxy collection install -r requirements.yml
+
+# 3. Tester la connectivité avec les machines définies dans l'inventaire Ansible
 ansible devsecops -m ping
+
+# 4. Créer le fichier vault.yml à partir du modèle fourni
+# Ce fichier contiendra les variables sensibles du projet
 cp group_vars/all/vault.yml.example group_vars/all/vault.yml
-nano group_vars/all/vault.yml                  # coller le PAT GitHub
+
+# 5. Modifier le fichier vault.yml pour renseigner le Personal Access Token (PAT) GitHub
+nano group_vars/all/vault.yml
+
+# 6. Chiffrer le fichier vault.yml avec Ansible Vault
+# Une protection par mot de passe sera demandée
 ansible-vault encrypt group_vars/all/vault.yml
+
+# 7. Lancer le playbook principal de déploiement DevSecOps
+# Le mot de passe Ansible Vault sera demandé pour déchiffrer les variables sensibles
 ansible-playbook playbook.yml --ask-vault-pass
 ```
 
 Attendu : `failed=0`. Splunk est l'étape la plus longue. Les avertissements `PodSecurity "restricted"` et `DEPRECATION WARNING` ne sont pas bloquants.
 
+<img width="945" height="303" alt="image" src="https://github.com/user-attachments/assets/ee9db3ac-24fc-4b33-9c2f-f21da03245db" />
+
+<img width="945" height="234" alt="image" src="https://github.com/user-attachments/assets/00226238-509a-4c70-a4de-1b3f1a35ff28" />
+<img width="945" height="288" alt="image" src="https://github.com/user-attachments/assets/19015ae0-7a1d-4932-9e00-6da66b2f0590" />
+<img width="945" height="424" alt="image" src="https://github.com/user-attachments/assets/ae67281d-8ad3-4f7b-ab41-e0094b33fd03" />
+<img width="945" height="182" alt="image" src="https://github.com/user-attachments/assets/4191eff2-5354-4083-ae9e-f785d4e24b20" />
+<img width="945" height="400" alt="image" src="https://github.com/user-attachments/assets/a7ec5d19-4e2e-49e6-bed8-daaf80526c59" />
+<img width="945" height="212" alt="image" src="https://github.com/user-attachments/assets/53dada28-3444-4868-97f4-85fae317f3f1" />
+
+
 Vérification sur la VM (`terraform -chdir=../terraform output -raw ssh_command` donne la commande de connexion) :
 
 ```bash
+
+# Afficher tous les pods Kubernetes de tous les namespaces
+# Permet de vérifier l'état des applications et des composants déployés
 kubectl get pods -A
 ```
+
+<img width="945" height="381" alt="image" src="https://github.com/user-attachments/assets/6f4d024c-2d28-49d2-aab7-8fb3a5748bb8" />
+
 
 Les pods WordPress restent en attente d'image jusqu'au premier pipeline.
 
@@ -519,20 +622,44 @@ Les pods WordPress restent en attente d'image jusqu'au premier pipeline.
 Ouvrez le tunnel SonarQube (voir [section 15](#15-accès-aux-interfaces-dadministration)) :
 
 ```bash
+# 1. Exécuter le script de tunnel pour accéder à l'interface Web de SonarQube
+# Le script configure un tunnel permettant d'accéder au service SonarQube
+# depuis le navigateur de la machine locale
 bash scripts/tunnel.sh sonarqube
 ```
 
 Sur http://127.0.0.1:9000, connectez-vous avec `admin` et le mot de passe affiché par `bash scripts/identifiants.sh`. Puis : avatar > **My Account** > **Security** > **Generate Tokens** > type **User Token** > **Generate**.
 
+<img width="945" height="454" alt="image" src="https://github.com/user-attachments/assets/6c0ab00c-f70a-4488-857f-d25bd8059fd1" />
+
 Dans un **second terminal** :
 
 ```bash
+# 1. Accéder au répertoire principal du projet DevSecOps
 cd ~/devsecops-wordpress
-gh secret set SONAR_TOKEN                # coller le User Token
-gh secret set WPSCAN_API_TOKEN           # coller le jeton WPScan
+
+# 2. Ajouter le token utilisateur SonarQube dans les secrets GitHub
+# Coller le User Token SonarQube lorsque GitHub CLI le demande
+gh secret set SONAR_TOKEN
+
+# 3. Ajouter le token API WPScan dans les secrets GitHub
+# Coller le jeton WPScan lorsque GitHub CLI le demande
+gh secret set WPSCAN_API_TOKEN
+
+# 4. Importer le token de contournement des scans depuis le fichier local
+# Le contenu du fichier est transmis directement à GitHub
 gh secret set SCAN_BYPASS_TOKEN < ansible/.secrets/scan_bypass_token
+
+# 5. Créer la variable WP_HOST à partir de l'adresse IP publique fournie par Terraform
+# Le nom DNS WordPress est construit automatiquement avec nip.io
 gh variable set WP_HOST --body "wp.$(terraform -chdir=terraform output -raw public_ip_address).nip.io"
-gh secret list; gh variable list
+
+# 6. Afficher la liste des secrets configurés dans GitHub
+# Les valeurs des secrets ne sont pas affichées
+gh secret list
+
+# 7. Afficher la liste des variables GitHub Actions configurées
+gh variable list
 ```
 
 Après une reconstruction, **refaites les quatre commandes** : les anciennes valeurs ne sont plus valables.
@@ -540,11 +667,27 @@ Après une reconstruction, **refaites les quatre commandes** : les anciennes val
 ### Étape 8. Premier pipeline
 
 ```bash
+# 1. Déclencher manuellement le workflow DevSecOps
+# Le fichier devsecops.yml définit les étapes du pipeline CI/CD
 gh workflow run devsecops.yml
+
+# 2. Attendre 10 secondes pour laisser GitHub initialiser l'exécution
 sleep 10
+
+# 3. Suivre en temps réel l'exécution du workflow GitHub Actions
+# Permet de surveiller les différentes étapes jusqu'à la fin du pipeline
 gh run watch
+
+# 4. Récupérer les dernières modifications depuis GitHub
+# Rejouer les commits locaux éventuels après les modifications distantes
 git pull --rebase
 ```
+
+<img width="945" height="608" alt="image" src="https://github.com/user-attachments/assets/3948fe73-7835-41f8-882a-c9e2167f5eae" />
+
+<img width="945" height="300" alt="image" src="https://github.com/user-attachments/assets/41ae2d24-e5bf-458a-8b92-726ac487c113" />
+<img width="945" height="660" alt="image" src="https://github.com/user-attachments/assets/8c0d8c15-969b-403b-9538-57cc209e4690" />
+
 
 Attendu : tout est vert, **ZAP et WPScan sont ignorés** avec l'avertissement « WordPress non installe ». C'est voulu : un scanner qui visite un site vierge peut remplir l'assistant et créer le compte administrateur.
 
@@ -556,23 +699,59 @@ Attendu : tout est vert, **ZAP et WPScan sont ignorés** avec l'avertissement «
 4. **Extensions** : activez `DevSecOps Hardening`.
 5. **Utilisateurs** : vérifiez qu'il n'existe que votre compte.
 
+<img width="945" height="162" alt="image" src="https://github.com/user-attachments/assets/e0936d18-1b83-4388-82a1-3d7ec9272b47" />
+<img width="945" height="452" alt="image" src="https://github.com/user-attachments/assets/a4f3c6e2-56d1-4f5e-944a-d300b62e0f73" />
+<img width="945" height="322" alt="image" src="https://github.com/user-attachments/assets/9ab92dff-9e0a-42a7-a1d7-cbd414175299" />
+
 ### Étape 10. Pipeline complet et vérifications
 
 ```bash
+# 1. Déclencher manuellement le workflow DevSecOps
+# Le fichier devsecops.yml contient les étapes du pipeline CI/CD
 gh workflow run devsecops.yml
+
+# 2. Attendre 10 secondes pour laisser GitHub initialiser le workflow
 sleep 10
+
+# 3. Suivre en temps réel l'exécution du pipeline GitHub Actions
+# Affiche les différentes étapes et leur état d'avancement
 gh run watch
+
+# 4. Synchroniser le dépôt local avec les dernières modifications de GitHub
+# Rejoue les commits locaux au-dessus des modifications distantes
 git pull --rebase
 ```
 
 ZAP et WPScan s'exécutent maintenant. Sur la VM :
 
 ```bash
-kubectl -n argocd get application wordpress     # Synced et Healthy
+# 1. Vérifier l'état de synchronisation de l'application WordPress dans Argo CD
+# Synced : les ressources Kubernetes correspondent à la configuration Git
+# Healthy : les ressources de l'application sont considérées comme opérationnelles
+kubectl -n argocd get application wordpress
+
+# 2. Afficher les pods déployés dans le namespace WordPress
+# Permet de vérifier leur état, leur disponibilité et leurs redémarrages
 kubectl get pods -n wordpress
 ```
 
 Un échec WPScan avec le code 5 signifie que des vulnérabilités ont été trouvées : la liste est affichée dans le journal du job.
+
+#### Argo 
+
+<img width="945" height="461" alt="image" src="https://github.com/user-attachments/assets/f5df1b42-d467-4131-8d6b-e8b794305792" />
+
+<img width="945" height="466" alt="image" src="https://github.com/user-attachments/assets/7c82fbcb-fceb-43a9-b496-8336d6833505" />
+
+<img width="945" height="314" alt="image" src="https://github.com/user-attachments/assets/ac80a4de-07a5-41d7-8708-5d7f26ba88c1" />
+
+<img width="945" height="453" alt="image" src="https://github.com/user-attachments/assets/24040e98-748d-4255-a9c6-35e996ad650e" />
+
+
+#### Splunk 
+
+<img width="945" height="450" alt="image" src="https://github.com/user-attachments/assets/7d7424b2-81ff-49db-8cd6-2c09bec2c378" />
+
 
 ---
 
