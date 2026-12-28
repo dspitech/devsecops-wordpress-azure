@@ -48,7 +48,7 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/repo" -w /repo "$GITLEAKS_IMAGE" \
             git --config=/repo/.gitleaks.toml --redact --verbose \
             --report-format sarif --report-path=/repo/gitleaks.sarif /repo
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: gitleaks-report
@@ -157,7 +157,7 @@ jobs:
             -v "$HOME/.cache/trivy:/root/.cache" -v "$PWD:/out" "$TRIVY_IMAGE" \
             image --format cyclonedx --output /out/sbom.cdx.json \
             "${{ steps.meta.outputs.image_repo }}:${{ steps.meta.outputs.image_tag }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sbom
           path: sbom.cdx.json
@@ -300,7 +300,7 @@ jobs:
           set -e
           echo "Code retour ZAP : ${RC} (0 = ok, 1 = regle FAIL declenchee, 2 = avertissements)"
           [ "${RC}" -eq 0 ] || [ "${RC}" -eq 2 ]
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: zap-report
@@ -352,7 +352,7 @@ jobs:
           PY
           fi
           [ "${RC}" -eq 0 ]
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: wpscan-report
